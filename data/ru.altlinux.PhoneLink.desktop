@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Связь с телефоном
+Name[en]=Phone Link
+Comment=Режим модема и обмен файлами с iPhone и Android
+Exec=alt-phone-link
+Icon=phone
+Terminal=false
+StartupNotify=true
+StartupWMClass=ru.altlinux.PhoneLink
+Categories=Network;FileTransfer;
