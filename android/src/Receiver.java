@@ -108,7 +108,28 @@ public class Receiver extends Service {
                     if (!address.equals(peer) || device.getBondState() != BluetoothDevice.BOND_BONDED)
                         continue;
                     InputStream in = socket.getInputStream();
-                    for (byte b : "PL1:HOTSPOT\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                    int first = in.read();
+                    if (first == 'I') {
+                        for (byte b : "NET1\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                            if (in.read() != b) throw new IOException();
+                        if (!address.equals(Boot.selected(this)) || !Boot.permitted(this)
+                                || !address.equals(Boot.settings(this).getString("internet", null))) {
+                            socket.getOutputStream().write('D');
+                            continue;
+                        }
+                        timer.removeCallbacks(timeout);
+                        getSystemService(NotificationManager.class).notify(1, notice("Мобильный интернет для " + address));
+                        try (Mobile mobile = new Mobile(this)) {
+                            mobile.serve(socket, in, socket.getOutputStream());
+                        } catch (RuntimeException unavailable) {
+                            // Cellular data may be restricted.
+                        } finally {
+                            if (peer != null) getSystemService(NotificationManager.class).notify(1, notice("Приём команд Bluetooth включён"));
+                        }
+                        continue;
+                    }
+                    if (first != 'P') throw new IOException();
+                    for (byte b : "L1:HOTSPOT\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
                         if (in.read() != b) throw new IOException("Unexpected request");
                     int reply = 'D';
                     long now = SystemClock.elapsedRealtime();

@@ -12,6 +12,7 @@ import java.util.ArrayList;
 
 public class Setup extends Activity {
     private LinearLayout panel;
+    private boolean requestingWifi;
     private TextView text(String value, int size) {
         TextView t = new TextView(this);
         t.setText(value);
@@ -44,6 +45,10 @@ public class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (requestingWifi) {
+            requestingWifi = false;
+            return;
+        }
         panel.removeAllViews();
         text("Phone Link · Модем", 26);
         text("Выберите один сопряжённый ПК. Приём команд по Bluetooth возобновится после перезагрузки, в том числе до ввода PIN. Возможен расход мобильного трафика.", 16);
@@ -52,7 +57,7 @@ public class Setup extends Activity {
         String saved = Boot.selected(this);
         if (saved != null) text("Автозапуск для " + saved, 15);
         button("Остановить и забыть ПК", () -> {
-            Boot.settings(this).edit().remove("peer").apply();
+            Boot.settings(this).edit().remove("peer").remove("internet").remove("wifi").apply();
             stopService(service);
             recreate();
         });
@@ -79,11 +84,32 @@ public class Setup extends Activity {
             text("Включите Bluetooth, выполните сопряжение в настройках и вернитесь сюда.", 16);
             return;
         }
+        CheckBox internet = new CheckBox(this);
+        internet.setText("Разрешить выбранному ПК мобильный интернет через Bluetooth, включая время до ввода PIN");
+        internet.setChecked(saved != null && saved.equals(Boot.settings(this).getString("internet", null)));
+        panel.addView(internet);
+        CheckBox wifi = new CheckBox(this);
+        wifi.setText("Ускорять через локальную точку Wi-Fi (может отключить Wi-Fi телефона)");
+        wifi.setChecked(Boot.settings(this).getBoolean("wifi", false));
+        panel.addView(wifi);
+        text("Для сохранения разрешений нажмите кнопку нужного ПК ниже.", 15);
         text("Выберите доверенный ПК", 19);
         for (BluetoothDevice device : adapter.getBondedDevices()) {
             String address = device.getAddress();
             button("Разрешить с автозапуском · " + device.getName() + "\n" + address, () -> {
-                Boot.settings(this).edit().putString("peer", address).apply();
+                boolean boost = internet.isChecked() && wifi.isChecked();
+                String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
+                    : Manifest.permission.ACCESS_FINE_LOCATION;
+                if (boost && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    requestingWifi = true;
+                    requestPermissions(Build.VERSION.SDK_INT >= 33 ? new String[]{permission}
+                        : new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, permission}, 2);
+                    status.setText("После выдачи разрешения повторите выбор ПК.");
+                    return;
+                }
+                stopService(service);
+                Boot.settings(this).edit().putString("peer", address)
+                    .putString("internet", internet.isChecked() ? address : null).putBoolean("wifi", boost).apply();
                 if (Boot.restore(this)) recreate();
                 else status.setText("Не удалось запустить приём. Проверьте разрешения.");
             });

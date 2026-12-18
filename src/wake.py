@@ -8,19 +8,37 @@ BT_SECURITY = 4
 BT_SECURITY_MEDIUM = 2
 
 
-def request(address):
+def service_port(address):
     import bluetooth
     services = bluetooth.find_service(address=address, uuid=SERVICE)
     ports = {s["port"] for s in services if s.get("protocol") == "RFCOMM"
              and s.get("host", "").upper() == address and s.get("port") in range(1, 31)}
     if len(ports) != 1:
         raise RuntimeError("Откройте «Phone Link Модем» на Android и включите приём команд.")
+    return ports.pop()
+
+
+def secure_socket():
+    link = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+    try:
+        configure(link)
+        return link
+    except OSError:
+        link.close()
+        raise
+
+
+def configure(link):
+    link.settimeout(12)
+    link.setsockopt(getattr(socket, "SOL_BLUETOOTH", 274), BT_SECURITY,
+                    bytes([BT_SECURITY_MEDIUM, 0]))
+
+
+def request(address):
+    port = service_port(address)
     with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM) as link:
-        link.settimeout(12)
-        # Linux bluetooth.h: struct bt_security { uint8_t level; uint8_t key_size; }
-        link.setsockopt(getattr(socket, "SOL_BLUETOOTH", 274), BT_SECURITY,
-                        bytes([BT_SECURITY_MEDIUM, 0]))
-        link.connect((address, ports.pop()))
+        configure(link)
+        link.connect((address, port))
         link.sendall(REQUEST)
         reply = link.recv(1)
     if reply == b"S":

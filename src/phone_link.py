@@ -12,6 +12,7 @@ from gi.repository import Gio, GLib, Gtk, Pango
 
 import continuity
 import tether
+import relay
 from airdrop import OwlyProcess
 from integration import diagnostics, enable_icons
 from network import NearbyPhones, tag_hotspot, wifi_profiles
@@ -55,6 +56,7 @@ class PhoneLink(Gtk.Application):
         if watch:
             flags |= Gio.ApplicationFlags.IS_SERVICE
         super().__init__(application_id=APP_ID, flags=flags)
+        self.internet = None
         self.request = None
         self.connecting = False
         self.watch = watch
@@ -163,12 +165,22 @@ class PhoneLink(Gtk.Application):
     def start_tether(self, address):
         if self.connecting:
             return
+        if self.internet and self.internet.address == address:
+            self.internet.stop()
+            return
         self.connecting = True
         self.hold()
         self.notify_user("modem", "Подключение к телефону…")
 
         def finished(name, error):
             self.connecting = False
+            if isinstance(name, relay.Session):
+                self.internet = name
+                self.notify_user("modem", "Интернет телефона · Bluetooth",
+                                 "SOCKS5 127.0.0.1:10861 · повторное нажатие отключит канал")
+                if name.bt.dead.is_set():
+                    changed(name, None)
+                return
             self.notify_user("modem", "Ошибка подключения" if error else "Модем подключён",
                              error or name)
             self.release()
@@ -177,7 +189,28 @@ class PhoneLink(Gtk.Application):
             GLib.idle_add(self.notify_user, "modem", "Нужно включить точку на Android",
                           "Откройте уведомление Phone Link на телефоне. Ждём сеть 35 секунд.")
 
-        background(lambda: tether.connect(address, manual), finished)
+        def changed(session, message):
+            if session is not self.internet:
+                return
+            if message:
+                self.notify_user("modem", message, "SOCKS5 127.0.0.1:10861")
+            else:
+                self.internet = None
+                self.notify_user("modem", "Интернет телефона отключён")
+                self.release()
+
+        def connect():
+            if tether.bindings().get(address) != tether.RELAY:
+                return tether.connect(address, manual)
+            if self.internet:
+                raise RuntimeError("Сначала отключите другой телефон.")
+            if not any(p["address"] == address for p in tether.phones()):
+                raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
+            session = relay.Session(address, lambda msg: GLib.idle_add(changed, session, msg))
+            session.start()
+            return session
+
+        background(connect, finished)
 
     def do_activate(self):
         if self.request:
@@ -263,7 +296,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». Приём команд возобновляется после перезагрузки. Если Android не разрешит включить раздачу, откройте уведомление на телефоне."), False, False, 0)
+        bt.pack_start(label("Для интернета без системного модема разрешите передачу данных в Phone Link на Android. В приложениях ПК укажите SOCKS5 127.0.0.1:10861 и DNS через прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -319,6 +352,7 @@ class PhoneLink(Gtk.Application):
             phones, profiles = result
             self.saved = {p["address"]: p["profile"] for p in phones}
             self.target.remove_all()
+            self.target.append(tether.RELAY, "Android · Интернет Bluetooth → Wi-Fi (SOCKS5)")
             self.target.append("pan", "Bluetooth-модем (PAN)")
             for p in profiles:
                 self.target.append(tether.WAKE + p.uuid, f"Android · Включить модем · {p.name} ({p.uuid[:8]})")
