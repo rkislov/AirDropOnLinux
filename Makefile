@@ -27,5 +27,6 @@ install-icons: libphonelink.so
 	install -Dm644 data/gnome/* -t "$(DESTDIR)$(gnomepath)"
 	install -Dm644 data/plasma/metadata.json "$(DESTDIR)$(plasmapath)/metadata.json"
 	install -Dm644 data/plasma/contents/ui/main.qml "$(DESTDIR)$(plasmapath)/contents/ui/main.qml"
+	install -m644 data/icons/phone-hotspot-symbolic.svg "$(DESTDIR)$(plasmapath)/contents/ui/rings.svg"
 	install -Dm644 plasma/qmldir "$(DESTDIR)$(qmlpath)/qmldir"
 	install -m755 libphonelink.so "$(DESTDIR)$(qmlpath)"

@@ -39,7 +39,7 @@ gjs "$temp/test.js"
         interval: 1800
         running: true
         onTriggered: {
-            if (row.icon !== "phone-hotspot-symbolic") {
+            if (!row.icon.endsWith("/rings.svg")) {
                 console.error("Expected rings, got", row.icon)
                 Qt.exit(1)
                 return

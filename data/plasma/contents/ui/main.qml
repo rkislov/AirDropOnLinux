@@ -13,7 +13,7 @@ PlasmoidItem {
         id: overrideIcon
         Binding {
             property: "icon"
-            value: "phone-hotspot-symbolic"
+            value: Qt.resolvedUrl("rings.svg")
             when: !!target && !!target.model && networks.marked.includes(target.model.Uuid)
             restoreMode: Binding.RestoreBindingOrValue
         }

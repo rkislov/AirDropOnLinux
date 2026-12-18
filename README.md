@@ -10,6 +10,12 @@ GTK-приложение для ALT p11. В одном окне доступны
 
 ## Скриншоты
 
+Штатные меню ALT p11 в виртуальных сеансах X11. Для проверки использованы демонстрационные точки доступа NetworkManager через python-dbusmock.
+
+| GNOME Shell 48.5 | KDE Plasma 6.7.6 |
+| --- | --- |
+| [![Меню GNOME](docs/screenshots/gnome.png)](docs/screenshots/gnome.png) | [![Меню KDE](docs/screenshots/plasma.png)](docs/screenshots/plasma.png) |
+
 GTK-приложение с демонстрационными устройствами.
 
 | Режим модема | AirDrop | Quick Share |
