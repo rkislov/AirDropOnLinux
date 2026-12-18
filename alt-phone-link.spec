@@ -1,6 +1,6 @@
 Name: alt-phone-link
-Version: 0.5.0
-Release: alt1
+Version: 0.6.0
+Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
 Group: Networking/Other
@@ -84,6 +84,9 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.0-alt0.1
+- Experimental Continuity source presence diagnostics and saved Wi-Fi selection.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.5.0-alt1
 - Discover paired phones and activate PAN or saved Wi-Fi from the network menu.
 

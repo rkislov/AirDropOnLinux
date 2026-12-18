@@ -2,7 +2,6 @@
 from pathlib import Path
 import json
 import subprocess
-import tether
 import sys
 from threading import Thread
 
@@ -11,6 +10,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 
+import continuity
+import tether
 from airdrop import OwlyProcess
 from integration import diagnostics, enable_icons
 from network import NearbyPhones, tag_hotspot, wifi_profiles
@@ -274,6 +275,17 @@ class PhoneLink(Gtk.Application):
         self.report.set_selectable(True)
         checks.pack_start(self.check_button, False, False, 0)
         checks.pack_start(self.report, False, False, 0)
+        checks.pack_start(label("Instant Hotspot · эксперимент 0.6\nПроверка ищет сигнал модема и доступные сети Wi-Fi независимо друг от друга. Модем на iPhone не включается."), False, False, 0)
+        self.probe_button = button("Проверить Continuity за 12 секунд", self.probe)
+        checks.pack_start(self.probe_button, False, False, 0)
+        self.probe_report = label()
+        checks.pack_start(self.probe_report, False, False, 0)
+        self.probe_wifi = Gtk.ComboBoxText()
+        self.join_button = button("Подключиться по Wi-Fi", self.join_visible)
+        self.join_button.set_sensitive(False)
+        self.probe_wifi.connect("changed", lambda combo:
+                                self.join_button.set_sensitive(bool(combo.get_active_id())))
+        self.network_row(checks, "Доступные сохранённые сети модемов", self.probe_wifi, self.join_button)
         self.update_network_controls()
         self.window.show_all()
         self.set_pending([])
@@ -321,6 +333,47 @@ class PhoneLink(Gtk.Application):
             self.bt_status.set_text("Сохранено. Откройте меню сети и выберите телефон.")
         except (OSError, GLib.Error, RuntimeError) as error:
             self.bt_status.set_text(str(error))
+
+    def probe(self, control):
+        control.set_sensitive(False)
+        self.probe_wifi.remove_all()
+        self.probe_report.set_text("Ожидаем сообщения Bluetooth и проверяем Wi-Fi…")
+        self.hold()
+
+        def finished(result, error):
+            self.release()
+            if not self.window or control is not self.probe_button:
+                return
+            control.set_sensitive(True)
+            if error:
+                self.probe_report.set_text(error)
+                return
+            self.probe_report.set_text(continuity.describe(*result))
+            for profile in result[1]:
+                self.probe_wifi.append(profile.uuid, f"{profile.name} ({profile.uuid[:8]})")
+
+        background(continuity.observe, finished)
+
+    def join_visible(self, control):
+        target = self.probe_wifi.get_active_id()
+        if not target:
+            return
+        control.set_sensitive(False)
+        self.probe_button.set_sensitive(False)
+        self.probe_wifi.set_sensitive(False)
+        self.probe_report.set_text("Подключаем выбранный профиль NetworkManager…")
+        self.hold()
+
+        def finished(name, error):
+            self.release()
+            if not self.window or control is not self.join_button:
+                return
+            self.probe_button.set_sensitive(True)
+            self.probe_wifi.set_sensitive(True)
+            control.set_sensitive(True)
+            self.probe_report.set_text(error or f"Подключена сеть Wi-Fi «{name}».")
+
+        background(lambda: continuity.join(target), finished)
 
     def check_system(self, _):
         self.check_button.set_sensitive(False)
@@ -615,6 +668,12 @@ class PhoneLink(Gtk.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--continuity"]:
+        try:
+            print(continuity.describe(*continuity.observe()))
+        except (GLib.Error, OSError, RuntimeError) as error:
+            sys.exit(str(error))
+        sys.exit(0)
     if sys.argv[1:] in (["--phones"], ["--scan"]):
         try:
             print(json.dumps(tether.phones(sys.argv[1] == "--scan")))
