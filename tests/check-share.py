@@ -35,11 +35,14 @@ def check():
         step = 2
         return True
     if step == 2:
-        received = []
-        app.share_packet = received.append
+        import tether
+        tether.phones = lambda: []
         dialog, = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog)]
         dialog.response(2)
-        assert received == [paths] and not app.processes
+        chooser, = [w for w in Gtk.Window.list_toplevels() if w.get_title() == "Передача на Android"]
+        assert app.tabs.get_current_page() == 2 and not app.processes
+        assert not chooser.get_widget_for_response(Gtk.ResponseType.ACCEPT).get_sensitive()
+        chooser.response(Gtk.ResponseType.CANCEL)
         app.processes["receive"] = object()
         app.owly_event("receive", app.processes["receive"], {"event": "received", "paths": paths})
         app.processes.clear()

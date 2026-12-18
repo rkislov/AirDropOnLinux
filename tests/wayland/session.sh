@@ -90,5 +90,3 @@ python3 networks.py --unmark-pixel
 test "$(alt-phone-link --hotspots | wc -l)" = 1
 open_networks unmarked
 python3 check-menu.py
-timeout 15 gdbus call --session -d io.github.nozwock.Packet \
-    -o /io/github/nozwock/Packet/Share -m org.gtk.Actions.List | grep send-files

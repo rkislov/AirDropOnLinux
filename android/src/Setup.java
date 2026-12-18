@@ -50,7 +50,7 @@ public class Setup extends Activity {
             return;
         }
         panel.removeAllViews();
-        text("Phone Link · Модем", 26);
+        text("Phone Link · Файлы и модем", 26);
         text("Выберите один сопряжённый ПК. Приём команд по Bluetooth возобновится после перезагрузки, в том числе до ввода PIN. Возможен расход мобильного трафика.", 16);
         TextView status = text(Receiver.status, 15);
         Intent service = new Intent(this, Receiver.class);
@@ -70,6 +70,8 @@ public class Setup extends Activity {
             button("Разрешить Bluetooth и уведомления", () -> requestPermissions(missing.toArray(new String[0]), 1));
             return;
         }
+        text("Для файлов выберите ПК ниже. Разрешать мобильный интернет не нужно. Подтвердите приём в уведомлении.", 15);
+        if (saved != null) button("Отправить файлы на ПК…", () -> startActivity(new Intent(this, Share.class)));
         text("Android может запретить автоматическую раздачу. В этом случае нажмите уведомление, чтобы открыть настройки модема.", 15);
         button("Проверить включение точки сейчас", () -> {
             status.setText("Проверяем запуск…");

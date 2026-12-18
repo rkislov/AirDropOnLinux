@@ -15,6 +15,28 @@ public class Smoke extends Instrumentation {
     @Override public void onStart() {
         Context ctx = getTargetContext();
         Bundle result = new Bundle();
+        if ("downloads".equals(mode)) {
+            try {
+                FileInbox inbox = new FileInbox(ctx);
+                java.lang.reflect.Constructor<?> ctor = Class.forName("ru.altlinux.phonewake.FileInbox$Downloads")
+                        .getDeclaredConstructor(FileInbox.class);
+                ctor.setAccessible(true);
+                FileProtocol.Target downloads = (FileProtocol.Target) ctor.newInstance(inbox);
+                FileProtocol.Entry file = new FileProtocol.Entry("отчёт 70.txt", 3);
+                for (int i = 0; i < 3; i++) {
+                    try (java.io.OutputStream out = downloads.create(file)) {
+                        out.write(new byte[]{65, 66, (byte)(48 + i)});
+                    }
+                    if (i < 2) downloads.publish();
+                    downloads.abort();
+                }
+                result.putString("downloads", "OK");
+            } catch (Exception e) {
+                result.putString("error", e.toString());
+            }
+            finish(Activity.RESULT_OK, result);
+            return;
+        }
         if ("system".equals(mode) || "relay".equals(mode) || "wifi".equals(mode)) {
             Boot.settings(ctx).edit().putBoolean("wifi", "wifi".equals(mode)).commit();
             // Emulator only. Substitute an adb-forwarded local socket for RFCOMM.

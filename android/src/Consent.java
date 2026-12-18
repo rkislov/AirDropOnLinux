@@ -1,0 +1,11 @@
+package ru.altlinux.phonewake;
+
+import android.app.Activity;
+import android.os.Bundle;
+
+public final class Consent extends Activity {
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        FileInbox.prompt(this);
+    }
+}

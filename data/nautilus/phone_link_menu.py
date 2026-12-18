@@ -16,7 +16,7 @@ class PhoneLinkMenu(GObject.GObject, Nautilus.MenuProvider):
         if not paths:
             return []
         menu = Nautilus.MenuItem(name="PhoneLink::send", label="Отправить на телефон…",
-                                 tip="AirDrop или Quick Share", icon="phone")
+                                 tip="AirDrop или Android", icon="phone")
         menu.connect("activate", self.send, paths)
         return [menu]
 

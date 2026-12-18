@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-import shutil
+import importlib.util
 import subprocess
 
 from gi.repository import Gio, GLib
@@ -52,7 +52,7 @@ def diagnostics():
         lines.append(f"Сопряжённых телефонов Bluetooth на включённых адаптерах — {len(phones())}")
     except (OSError, RuntimeError, GLib.Error) as error:
         lines.append(f"Bluetooth — {error}")
-    lines.append("Packet установлен" if shutil.which("packet") else "Packet не найден")
+    lines.append("Android · PyBluez доступен" if importlib.util.find_spec("bluetooth") else "PyBluez не найден")
     try:
         result = subprocess.run(["owly", "doctor"], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, timeout=15)

@@ -8,9 +8,9 @@ BT_SECURITY = 4
 BT_SECURITY_MEDIUM = 2
 
 
-def service_port(address):
+def service_port(address, uuid=SERVICE):
     import bluetooth
-    services = bluetooth.find_service(address=address, uuid=SERVICE)
+    services = bluetooth.find_service(address=address, uuid=uuid)
     ports = {s["port"] for s in services if s.get("protocol") == "RFCOMM"
              and s.get("host", "").upper() == address and s.get("port") in range(1, 31)}
     if len(ports) != 1:

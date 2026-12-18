@@ -3,7 +3,9 @@ from pathlib import Path
 import json
 import subprocess
 import sys
-from threading import Thread
+from threading import Event, Thread
+import time
+import direct
 
 import gi
 
@@ -16,7 +18,7 @@ import relay
 from airdrop import OwlyProcess
 from integration import diagnostics, enable_icons
 from network import NearbyPhones, tag_hotspot, wifi_profiles
-from sharing import local_files, send_to_packet
+from sharing import Inbox, local_files
 
 APP_ID = "ru.altlinux.PhoneLink"
 MUTE_FILE = Path(GLib.get_user_config_dir()) / "alt-phone-link" / "mute-nearby"
@@ -40,7 +42,7 @@ def background(action, callback):
         context.push_thread_default()
         try:
             result = action()
-        except (OSError, RuntimeError, subprocess.SubprocessError, GLib.Error) as error:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, GLib.Error) as error:
             GLib.idle_add(callback, None, str(error))
         else:
             GLib.idle_add(callback, result, None)
@@ -89,6 +91,7 @@ class PhoneLink(Gtk.Application):
         self.add_action(modem)
         try:
             self.system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self.inbox = Inbox(self.system_bus, self.incoming)
             self.sleep_signal = self.system_bus.signal_subscribe(
                 "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                 "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.prepare_sleep)
@@ -154,7 +157,7 @@ class PhoneLink(Gtk.Application):
         dialog.format_secondary_text(names)
         dialog.add_button("Отмена", Gtk.ResponseType.CANCEL)
         dialog.add_button("AirDrop", 1)
-        dialog.add_button("Quick Share", 2)
+        dialog.add_button("Android", 2)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
 
         def selected(_, response):
@@ -168,7 +171,7 @@ class PhoneLink(Gtk.Application):
                     self.scan(None)
             elif response == 2:
                 self.tabs.set_current_page(2)
-                self.share_packet(paths)
+                self.choose_android(paths)
 
         dialog.connect("response", selected)
         dialog.show()
@@ -308,17 +311,14 @@ class PhoneLink(Gtk.Application):
         airdrop.pack_start(self.keep_running, False, False, 0)
         self.update_airdrop_controls()
 
-        android = self.page(tabs, "Quick Share")
-        android.pack_start(label("Откройте Packet на компьютере и Quick Share на Android. Включите Bluetooth и подключите оба устройства к одной Wi‑Fi-сети."), False, False, 0)
-        quick_controls = Gtk.Box(spacing=8)
-        quick_controls.pack_start(button("Открыть Packet для приёма", self.open_packet), False, False, 0)
-        quick_controls.pack_start(button("Отправить файлы…", self.send_packet), False, False, 0)
-        android.pack_start(quick_controls, False, False, 0)
-        self.packet_status = label()
-        android.pack_start(self.packet_status, False, False, 0)
+        android = self.page(tabs, "Android")
+        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.0 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Подтвердите приём на устройстве получателя."), False, False, 0)
+        android.pack_start(button("Отправить файлы на Android…", lambda _: self.choose_android(self.choose_files())), False, False, 0)
+        self.file_status = label()
+        android.pack_start(self.file_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.6.5 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.7.0 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -333,7 +333,7 @@ class PhoneLink(Gtk.Application):
 
         checks = self.page(tabs, "Диагностика")
         self.check_button = button("Проверить систему", self.check_system)
-        self.report = label("Проверка покажет состояние NetworkManager, Packet и отчёт owly doctor.")
+        self.report = label("Проверка покажет состояние NetworkManager, Bluetooth и отчёт owly doctor.")
         self.report.set_selectable(True)
         checks.pack_start(self.check_button, False, False, 0)
         checks.pack_start(self.report, False, False, 0)
@@ -451,7 +451,7 @@ class PhoneLink(Gtk.Application):
         def finished(report, error):
             if self.window:
                 self.check_button.set_sensitive(True)
-                self.report.set_text(error or report)
+                self.report.set_text(error or (report + "\n" + getattr(getattr(self, "inbox", None), "status", "Нет системной шины")))
 
         background(diagnostics, finished)
 
@@ -535,33 +535,122 @@ class PhoneLink(Gtk.Application):
 
         background(lambda: tag_hotspot(uuid, enabled), finished)
 
-    def open_packet(self, _):
-        try:
-            Gio.Subprocess.new(["packet"], Gio.SubprocessFlags.NONE)
-            self.packet_status.set_text("")
-        except GLib.Error as error:
-            self.packet_status.set_text(str(error))
-
-    def send_packet(self, _):
-        files = self.choose_files()
-        if not files:
+    def choose_android(self, paths):
+        if not paths:
             return
+        dialog = Gtk.Dialog(title="Передача на Android", transient_for=self.window, modal=True,
+                            destroy_with_parent=True)
+        dialog.add_button("Отмена", Gtk.ResponseType.CANCEL)
+        send = dialog.add_button("Отправить", Gtk.ResponseType.ACCEPT)
+        send.set_sensitive(False)
+        content = dialog.get_content_area()
+        content.set_border_width(16)
+        content.set_spacing(12)
+        content.pack_start(label(f"Файлов · {len(paths)}\n" + "\n".join(Path(p).name for p in paths[:4])), False, False, 0)
+        phones = Gtk.ComboBoxText()
+        content.pack_start(phones, False, False, 0)
+        status = label("Поиск сопряжённых телефонов…")
+        content.pack_start(status, False, False, 0)
+        phones.connect("changed", lambda box: send.set_sensitive(bool(box.get_active_id())))
 
-        self.share_packet(files)
+        def loaded(items, error):
+            if not dialog.get_visible():
+                return
+            for item in items or []:
+                phones.append(item["address"], item["name"] + " · " + item["address"])
+            if items and len(items) == 1:
+                phones.set_active(0)
+            status.set_text(error or ("Выберите получателя." if items else "Включите Bluetooth и выполните сопряжение."))
 
-    def share_packet(self, files):
-        self.packet_status.set_text("Открываем Packet…")
+        def selected(_, response):
+            address = phones.get_active_id()
+            dialog.destroy()
+            if response != Gtk.ResponseType.ACCEPT or not address:
+                return
+            self.hold()
+            self.file_status.set_text("Подключаемся… Подтвердите приём на телефоне.")
+            background(lambda: direct.send_phone(address, paths, self.transfer_progress()),
+                       lambda n, error: self.file_result(error or f"Отправлено файлов · {n}", error))
+
+        dialog.connect("response", selected)
+        dialog.show_all()
+        background(tether.phones, loaded)
+
+    def transfer_progress(self):
+        last = 0
+        def update(name, done, size):
+            nonlocal last
+            now = time.monotonic()
+            if now - last > .4:
+                last = now
+                value = f"{done * 100 // size}%" if size > 0 else GLib.format_size(done)
+                GLib.idle_add(self.show_file_status, f"{name} · {value}")
+        return update
+
+    def show_file_status(self, message):
+        if self.window:
+            self.file_status.set_text(message)
+
+    def file_result(self, message, error):
+        self.show_file_status(message)
+        self.notify_user("files", "Ошибка передачи" if error else "Phone Link · Файлы", message)
+        self.release()
+
+    def incoming(self, inbox, device, link):
+        folder = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+                      or Path.home() / "Downloads") / "Phone Link"
+
+        def confirm(address, entries):
+            answered = Event()
+            accepted = []
+            def ask():
+                if answered.is_set():
+                    return
+                self.activate()
+                self.tabs.set_current_page(2)
+                dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                           destroy_with_parent=True, text=f"Принять файлы от {address}?")
+                dialog.format_secondary_text(f"Файлов · {len(entries)}\n{folder}")
+                view = Gtk.ScrolledWindow(min_content_width=380, min_content_height=140)
+                view.add_with_viewport(label("\n".join(
+                    f"{name} · {GLib.format_size(size) if size >= 0 else 'размер неизвестен'}"
+                    for name, size in entries)))
+                dialog.get_content_area().pack_start(view, True, True, 6)
+                dialog.add_button("Отклонить", Gtk.ResponseType.CANCEL)
+                dialog.add_button("Принять", Gtk.ResponseType.ACCEPT)
+                dialog.set_default_response(Gtk.ResponseType.CANCEL)
+                def respond(_, response):
+                    if response == Gtk.ResponseType.ACCEPT:
+                        accepted.append(True)
+                    dialog.destroy()
+                dialog.connect("response", respond)
+                dialog.connect("destroy", lambda *_: answered.set())
+                dialog.show_all()
+                self.notify_user("incoming", "Android · Входящие файлы", "Подтвердите приём в Phone Link.")
+                def expire():
+                    if not answered.is_set():
+                        dialog.destroy()
+                    return False
+                GLib.timeout_add_seconds(90, expire)
+            GLib.idle_add(ask)
+            if not answered.wait(92):
+                answered.set()
+                return False
+            return bool(accepted)
+
+        def receive():
+            with link:
+                address = inbox.peer(device, link)
+                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress())
+
+        def finished(paths, error):
+            inbox.active = None
+            self.withdraw_notification("incoming")
+            message = f"Получено файлов · {len(paths)} · {folder}" if paths else "Приём отменён"
+            self.file_result(error or message, error)
+
         self.hold()
-
-        def finished(_, error):
-            message = (f"Не удалось передать файлы в Packet. {error}" if error
-                       else "Выберите получателя в окне Packet.")
-            if self.window:
-                self.packet_status.set_text(message)
-            self.notify_user("packet", "Ошибка Quick Share" if error else "Quick Share", message)
-            self.release()
-
-        background(lambda: send_to_packet(files), finished)
+        background(receive, finished)
 
     def toggle_radio(self, _):
         if "radio" in self.processes:

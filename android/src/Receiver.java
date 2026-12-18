@@ -19,6 +19,13 @@ public class Receiver extends Service {
     private volatile BluetoothServerSocket server;
     private volatile BluetoothSocket current;
     private Thread worker;
+    private FileInbox files;
+
+    private void checkFiles() {
+        if (files == null) return;
+        files.checkTimeout();
+        timer.postDelayed(this::checkFiles, 10000);
+    }
     private long lastRequest = -30000;
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -65,6 +72,9 @@ public class Receiver extends Service {
         if (worker == null) {
             worker = new Thread(this::listen, "PhoneLink");
             worker.start();
+            files = new FileInbox(this);
+            files.start();
+            checkFiles();
         }
         return START_STICKY;
     }
@@ -160,6 +170,8 @@ public class Receiver extends Service {
 
     @Override public void onDestroy() {
         peer = null;
+        if (files != null) files.close();
+        files = null;
         close(current);
         close(server);
         if (worker != null) worker.interrupt();

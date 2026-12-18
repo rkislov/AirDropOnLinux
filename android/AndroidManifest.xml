@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.altlinux.phonewake" android:versionCode="10" android:versionName="0.6.5-experimental.1">
+    package="ru.altlinux.phonewake" android:versionCode="11" android:versionName="0.7.0-experimental.1">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -21,6 +21,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".Consent" android:exported="false" android:configChanges="orientation|screenSize"/>
+        <activity android:name=".Share" android:label="Phone Link" android:exported="true"
+            android:configChanges="orientation|screenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
             </intent-filter>
         </activity>
         <receiver android:name=".Boot" android:directBootAware="true" android:exported="false">
