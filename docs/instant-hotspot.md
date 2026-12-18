@@ -57,6 +57,19 @@
 
 Поиск по названиям не исключает API с другой терминологией. Для реализации нужен документированный способ авторизовать клиент на ALT, затем запросить раздачу с разрешения владельца при заблокированном экране. Пока такого способа не найдено. Результаты входа в приложение, обнаружение телефона в эфире и доступность Wi-Fi не доказывают, что iPhone принял команду.
 
+## Может ли ALT получить право на запуск модема
+
+В [инструкции Apple по Instant Hotspot](https://support.apple.com/en-gb/109321) в разделе «Allow others to connect to your Personal Hotspot» отдельно указаны Windows и другие сторонние устройства. Для них требуется включить «Разрешать другим». В [требованиях Continuity](https://support.apple.com/en-gb/108046) для компьютеров указаны совместимые модели Mac с OS X Yosemite или более новой версией macOS. Установка ALT на оборудование Mac сама по себе этого условия не выполняет.
+
+| Действие | Что оно подтверждает | Вывод для Phone Link |
+| --- | --- | --- |
+| [Вход в Apple Account и появление в списке устройств](https://support.apple.com/en-ie/102649) | На устройстве выполнен вход. Отдельно отображается возможность получать коды подтверждения | Запись в списке не подтверждает поддержку Instant Hotspot |
+| [«Доверять этому компьютеру» по USB](https://support.apple.com/en-ca/guide/security/secadb5b6434/web) | Локальное сопряжение для разрешённых служб, например синхронизации данных | Apple не описывает перенос этого доверия в Continuity. Для проверки модема давать доступ к файлам телефона не требуется |
+| [Управляемая учётная запись Apple](https://developer.apple.com/videos/play/wwdc2023/10254/?time=617) | Поддержка Continuity на совместимых устройствах организации | Смена типа учётной записи не добавляет Linux в список поддерживаемых ОС |
+| [Семейный доступ](https://support.apple.com/en-ge/guide/security-pdf/seca4b33e8c9/1/web/1) | Обмен между поддерживаемыми устройствами членов семьи | Отдельной процедуры регистрации ALT этот сценарий не предоставляет |
+
+Для целевого сценария нужны две положительные проверки. Сначала компьютер должен получить от Apple разрешение именно на Instant Hotspot. Затем при заблокированном iPhone с выключенным «Разрешать другим» выбор телефона на ALT должен запустить раздачу. В открытой документации не найдено процедуры для первого этапа. До её появления результат проверки второго этапа остаётся неизвестным. Проверка на физическом iPhone не проводилась.
+
 ## Как проверить будущую реализацию
 
 1. Контрольный опыт на совместимом Mac с тем же Apple Account. При выключенном «Разрешать другим» и заблокированном iPhone выбрать телефон из меню Wi-Fi. Проверить доступ в интернет. Если контроль не проходит, результат на Linux будет неоднозначен.
@@ -65,12 +78,6 @@
 4. Повторить после разрыва связи и блокировки экрана в GNOME и KDE. Проверить отказ при недоступном телефоне. Не подменять ошибку переключением на PAN.
 5. В отчёте указать версии iOS, ALT, BlueZ, NetworkManager и оболочки, модель адаптера, результат каждого этапа. Не публиковать данные учётной записи, пароли и идентификаторы устройств.
 
-## Черновик запроса в Apple
+## Запросы совместимости
 
-[Форма для участников Apple Developer Program](https://developer.apple.com/support/interoperability-requests) и [отдельный порядок для ЕС](https://developer.apple.com/support/ios-interoperability/). Запрос не отправлен.
-
-> **Instant Hotspot interoperability for a Linux desktop**
->
-> Phone Link is an open-source network menu integration for GNOME and KDE on ALT Linux. We want users to select their own nearby, locked iPhone and connect over Wi-Fi while Allow Others to Join is off. The Linux computer may initially be offline. We want to preserve Apple's device authorization, privacy and revocation controls without requiring an iOS app, management profile, Shortcuts automation or a Mac relay.
->
-> Is there a supported way for a Linux desktop to establish user-authorized device trust for Instant Hotspot, discover an eligible iPhone and request activation? If available, please share the enrollment requirements, client API or protocol specification, test environment and distribution terms for an open-source Linux client. If unavailable, please consider providing this interoperability.
+[Два черновика для Apple](apple-interoperability.md) разделяют регистрацию клиента и запуск модема. Оба остаются локальными. Ответ Apple со ссылкой на поддерживаемую регистрацию или новый официальный SDK с таким интерфейсом будет основанием вернуться к реализации.
