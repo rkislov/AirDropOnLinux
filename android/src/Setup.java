@@ -72,6 +72,15 @@ public class Setup extends Activity {
         }
     }
 
+    private void access(String key, String title, String peer) {
+        CheckBox option = new CheckBox(this);
+        option.setText(title);
+        option.setChecked(peer.equals(Boot.settings(this).getString(key, null)));
+        option.setOnCheckedChangeListener((box, on) ->
+                Boot.settings(this).edit().putString(key, on ? peer : null).apply());
+        panel.addView(option);
+    }
+
     private void render() {
         panel.removeAllViews();
         text("Phone Link · Файлы и модем", 26);
@@ -81,7 +90,7 @@ public class Setup extends Activity {
         String saved = Boot.selected(this);
         if (saved != null) text("Автозапуск для " + saved, 15);
         button("Остановить и забыть ПК", () -> {
-            Boot.settings(this).edit().remove("peer").remove("internet").remove("wifi").apply();
+            Boot.settings(this).edit().remove("autoFiles").remove("clipboard").remove("peer").remove("internet").remove("wifi").apply();
             stopService(service);
             recreate();
         });
@@ -109,7 +118,16 @@ public class Setup extends Activity {
         panel.addView(fileWifi);
         text("Подтвердите приглашение Wi-Fi Direct от своего ПК, если Android его покажет. При запросе отключить интернет нажмите «Отмена».", 15);
         text("Для файлов выберите ПК ниже. Разрешать мобильный интернет не нужно. Подтвердите приём в уведомлении.", 15);
-        if (saved != null) button("Отправить файлы на ПК…", () -> startActivity(new Intent(this, Share.class)));
+        if (saved != null) {
+            access("autoFiles", "Принимать файлы с выбранного ПК без подтверждения", saved);
+            access("clipboard", "Разрешить обмен текстом буфера с выбранным ПК", saved);
+            button("Отправить файлы на ПК…", () -> startActivity(new Intent(this, Share.class)));
+            button("Отправить папку на ПК…", () -> startActivity(new Intent(this, Share.class).setAction("folder")));
+            button("Синхронизация буфера…", () -> {
+                if (TextSync.permitted(this, saved)) startActivity(new Intent(this, TextSync.class));
+                else status.setText("Сначала разрешите обмен текстом с выбранным ПК.");
+            });
+        }
         text("Android может запретить автоматическую раздачу. В этом случае нажмите уведомление, чтобы открыть настройки модема.", 15);
         button("Проверить включение точки сейчас", () -> {
             status.setText("Проверяем запуск…");
@@ -140,6 +158,7 @@ public class Setup extends Activity {
             String address = device.getAddress();
             button("Разрешить с автозапуском · " + device.getName() + "\n" + address, () -> {
                 boolean boost = internet.isChecked() && wifi.isChecked();
+                if (!address.equals(saved)) Boot.settings(this).edit().remove("autoFiles").remove("clipboard").apply();
                 stopService(service);
                 Boot.settings(this).edit().putString("peer", address)
                     .putString("internet", internet.isChecked() ? address : null).putBoolean("wifi", boost).apply();

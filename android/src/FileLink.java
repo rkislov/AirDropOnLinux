@@ -80,7 +80,7 @@ final class FileLink implements Closeable {
                 socket.setSoTimeout(2500);
                 socket.setTcpNoDelay(true);
                 Wire candidate = new Wire(socket, socket.getInputStream(), socket.getOutputStream(), key);
-                if (!Arrays.equals(candidate.read(), new byte[]{'P','L','F','4','!'}))
+                if (!Arrays.equals(candidate.read(), new byte[]{'P','L','F','5','!'}))
                     throw new IOException("Wrong peer");
                 socket.setSoTimeout(7000);
                 watchdog = new Timer(true);

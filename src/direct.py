@@ -1,4 +1,4 @@
-"""PLF4 file exchange over one authenticated RFCOMM connection per batch."""
+"""PLF5 file exchange over one authenticated RFCOMM connection per batch."""
 import hashlib
 import os
 from pathlib import Path
@@ -16,7 +16,7 @@ import unicodedata
 ANDROID = 'fb1270be-9003-4814-abe1-b11d209570a1'
 DESKTOP = 'fb1270be-9003-4814-abe1-b11d209570a2'
 LIMIT = 8 * 1024**3
-COUNT = 64
+COUNT = 1024
 CHUNK = 32768
 BLOCK = 512 * 1024
 FRAME = 16384
@@ -63,7 +63,7 @@ class FileLink:
         tcp.settimeout(7)
         tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.wifi = Channel(tcp, key)
-        self.wifi.write_packet(b'PLF4!')
+        self.wifi.write_packet(b'PLF5!')
 
     def p2p(self):
         import p2p
@@ -227,22 +227,46 @@ def filename(name):
     return name
 
 
-def offer(sock, paths):
-    if not 1 <= len(paths) <= COUNT:
-        raise ValueError('Выберите от 1 до 64 файлов.')
-    header = bytearray(b'PLF4' + struct.pack('!H', len(paths)))
+def relative(name):
+    parts = name.split('/')
+    if len(parts) > 24 or len(name.encode()) > 1024 or parts[0] == '.phone-link-resume':
+        raise ValueError('Недопустимый путь.')
+    for item in parts:
+        filename(item)
+    return name
+
+
+def expand(paths):
     entries = []
-    total = 0
-    for path in map(Path, paths):
+    def visit(path, name):
+        relative(name)
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError('Выберите обычные файлы без символических ссылок.')
-        raw = filename(path.name).encode()
+        if stat.S_ISDIR(info.st_mode):
+            for child in sorted(path.iterdir()):
+                visit(child, name + '/' + child.name)
+        elif stat.S_ISREG(info.st_mode):
+            entries.append((path, info, name))
+            if len(entries) > COUNT:
+                raise ValueError('Выберите не более 1024 файлов.')
+        else:
+            raise ValueError('Ссылки и специальные файлы не поддерживаются.')
+    for path in map(Path, paths):
+        visit(path, path.name)
+    if not entries:
+        raise ValueError('В выбранных папках нет файлов.')
+    return entries
+
+
+def offer(sock, paths):
+    entries = expand(paths)
+    header = bytearray(b'PLF5' + struct.pack('!H', len(entries)))
+    total = 0
+    for path, info, name in entries:
+        raw = name.encode()
         total += info.st_size
         if total > LIMIT:
             raise ValueError('Общий размер превышает 8 ГиБ.')
         header.extend(struct.pack('!H', len(raw)) + raw + struct.pack('!q', info.st_size))
-        entries.append((path, info))
     sock.sendall(header)
     if read(sock, 1) != b'A':
         raise RuntimeError('Получатель отклонил передачу.')
@@ -255,7 +279,8 @@ def send(sock, paths, progress=lambda *_: None):
     sock.settimeout(120)
     with closing(FileLink(sock)) as link:
         link.negotiate()
-        for path, info in entries:
+        for index, (path, info, name) in enumerate(entries, 1):
+            title = f"{index}/{len(entries)} · {name}"
             with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as src:
                 current = os.fstat(src.fileno())
                 if not os.path.samestat(info, current) or current.st_size != info.st_size:
@@ -270,7 +295,7 @@ def send(sock, paths, progress=lambda *_: None):
                     sock.sendall(b'Z')
                 else:
                     sock.sendall(b'R')
-                progress(path.name, sent, info.st_size, link.transport)
+                progress(title, sent, info.st_size, link.transport)
                 while sent < info.st_size:
                     data = src.read(min(BLOCK if link.wifi else CHUNK, info.st_size - sent))
                     if not data:
@@ -278,15 +303,15 @@ def send(sock, paths, progress=lambda *_: None):
                     link.send(data)
                     digest.update(data)
                     sent += len(data)
-                    progress(path.name, sent, info.st_size, link.transport)
+                    progress(title, sent, info.st_size, link.transport)
             sock.sendall(bytes(4) + digest.digest())
             if read(sock, 1) != b'K':
                 raise RuntimeError('Получатель не подтвердил сохранение.')
     return len(entries)
 
 
-def manifest(sock):
-    if read(sock, 4) != b'PLF4':
+def manifest(sock, magic=None):
+    if (magic or read(sock, 4)) != b'PLF5':
         raise ValueError('Неизвестный формат передачи.')
     count, = struct.unpack('!H', read(sock, 2))
     if not 1 <= count <= COUNT:
@@ -295,9 +320,9 @@ def manifest(sock):
     total = 0
     for _ in range(count):
         length, = struct.unpack('!H', read(sock, 2))
-        if not 1 <= length <= 220:
+        if not 1 <= length <= 1024:
             raise ValueError('Недопустимая длина имени.')
-        name = filename(read(sock, length).decode('utf-8'))
+        name = relative(read(sock, length).decode('utf-8'))
         size, = struct.unpack('!q', read(sock, 8))
         total += max(0, size)
         if size < -1 or total > LIMIT:
@@ -307,20 +332,53 @@ def manifest(sock):
 
 
 def publish(temp, folder, name):
-    base = Path(name)
-    for i in range(10000):
-        dest = folder / (name if not i else f'{base.stem} ({i}){base.suffix}')
-        try:
-            os.link(temp, dest)
-            return dest
-        except FileExistsError:
-            continue
-    raise FileExistsError('Не удалось подобрать свободное имя.')
+    parts = relative(name).split('/')
+    base = Path(parts[-1])
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(folder, flags)
+    try:
+        for directory in parts[:-1]:
+            try:
+                os.mkdir(directory, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = os.open(directory, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        for i in range(10000):
+            dest = base.name if not i else f'{base.stem} ({i}){base.suffix}'
+            try:
+                os.link(temp, dest, dst_dir_fd=fd)
+                return folder.joinpath(*parts[:-1], dest)
+            except FileExistsError:
+                continue
+        raise FileExistsError('Не удалось подобрать свободное имя.')
+    finally:
+        os.close(fd)
 
 
-def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
+def send_clip(address, text):
+    from wake import service_port, secure_socket
+    data = text.encode('utf-8')
+    if not 0 < len(data) <= 65535 or '\x00' in text:
+        raise ValueError('Передать можно только текст до 65535 байт.')
+    with secure_socket() as sock:
+        sock.connect((address, service_port(address, ANDROID)))
+        sock.sendall(b'PLCT' + struct.pack('!H', len(data)) + data)
+        if read(sock, 1) != b'K':
+            raise RuntimeError('На телефоне отключён обмен текстом.')
+
+
+def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None):
     sock.settimeout(20)
-    entries = manifest(sock)
+    magic = read(sock, 4)
+    if magic == b'PLCT':
+        length, = struct.unpack('!H', read(sock, 2))
+        value = read(sock, length).decode('utf-8')
+        ok = bool(value and '\x00' not in value and clipboard and clipboard(peer, value))
+        sock.sendall(b'K' if ok else b'N')
+        return None
+    entries = manifest(sock, magic)
     if not confirm(entries):
         sock.sendall(b'N')
         return []
@@ -340,7 +398,8 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
     total = 0
     with closing(FileLink(sock)) as link:
         link.negotiate()
-        for name, size in entries:
+        for index, (name, size) in enumerate(entries, 1):
+            title = f"{index}/{len(entries)} · {name}"
             key = hashlib.sha256(f'{peer}:{size}:{name}'.encode()).hexdigest()
             part = cache / (key + '.part')
             # A crash between publishing the hard link and unlinking the cache
@@ -364,7 +423,7 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
                 elif resume != b'R':
                     raise ValueError('Ошибка согласования докачки.')
                 total += done
-                progress(name, done, size, link.transport)
+                progress(title, done, size, link.transport)
                 while True:
                     n, = struct.unpack('!I', read(sock, 4))
                     if not n:
@@ -376,7 +435,7 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
                     data = link.receive(n)
                     dest.write(data)
                     digest.update(data)
-                    progress(name, done, size, link.transport)
+                    progress(title, done, size, link.transport)
                 if (size >= 0 and done != size) or read(sock, 32) != digest.digest():
                     dest.truncate(0)
                     raise ValueError('Ошибка проверки размера или SHA-256.')
@@ -393,7 +452,7 @@ def send_phone(address, paths, progress):
     try:
         port = service_port(address, ANDROID)
     except (OSError, RuntimeError) as error:
-        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.3 на Android.') from error
+        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.5 на Android.') from error
     with secure_socket() as sock:
         sock.connect((address, port))
         return send(sock, paths, progress)

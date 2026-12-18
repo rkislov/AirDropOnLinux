@@ -15,6 +15,6 @@ javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform:$tools/core-
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml -o "$tmp/base.apk"
 (cd "$tmp" && zip -q -0 base.apk classes.dex)
 "$tools/zipalign" -f 4 "$tmp/base.apk" "$tmp/aligned.apk"
-out=dist/PhoneLink-Modem-0.7.3-alt0.1.apk
+out=dist/PhoneLink-Modem-0.7.5-alt0.1.apk
 "$tools/apksigner" sign --ks "$PHONE_LINK_KEYSTORE" --out "$out" "$tmp/aligned.apk"
 "$tools/apksigner" verify --verbose "$out"

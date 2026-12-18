@@ -1,0 +1,241 @@
+"""Desktop controls for trust, foreground clipboard sharing and file notifications."""
+import hashlib
+from pathlib import Path
+from threading import Event
+import time
+from gi.repository import Gio, GLib, Gtk, Gdk
+import direct
+import tether
+import trust
+
+
+class Job:
+    def __init__(self, app, direction):
+        self.app, self.key = app, direction
+        self.cancelled = Event()
+        self.paused = Event()
+        self.last = 0
+        self.message = 'Подключение…'
+        app.jobs[direction] = self
+        app.hold()
+        if direction == "out":
+            self.display(self.message)
+
+    def display(self, message):
+        if self.app.jobs.get(self.key) is not self:
+            return
+        self.app.show_file_status(message)
+        self.message = message
+        if time.monotonic() - self.last < 1:
+            return
+        self.last = time.monotonic()
+        title = 'Отправка' if self.key == 'out' else 'Приём'
+        notice = Gio.Notification.new('Phone Link · ' + title)
+        notice.set_body(message)
+        notice.set_default_action('app.show')
+        notice.set_priority(Gio.NotificationPriority.LOW)
+        notice.add_button('Продолжить' if self.paused.is_set() else 'Пауза', 'app.pause-' + self.key)
+        notice.add_button('Отменить', 'app.cancel-' + self.key)
+        self.app.send_notification('files-' + self.key, notice)
+
+    def control(self, action):
+        if action == 'cancel':
+            self.cancelled.set()
+            self.paused.clear()
+            message = 'Отмена…'
+        elif self.paused.is_set():
+            self.paused.clear()
+            message = 'Продолжаем передачу…'
+        else:
+            self.paused.set()
+            message = 'Пауза до 60 секунд · ' + self.message
+        self.last = 0
+        self.display(message)
+
+    def checkpoint(self):
+        stop = time.monotonic() + 60
+        while self.paused.is_set() and not self.cancelled.wait(.2):
+            if time.monotonic() >= stop:
+                self.paused.clear()
+        if self.cancelled.is_set():
+            raise RuntimeError('Передача отменена. Для докачки отправьте файл повторно.')
+
+    def finish(self):
+        self.app.jobs.pop(self.key, None)
+        self.app.withdraw_notification('files-' + self.key)
+        self.app.release()
+
+
+class Exchange:
+    def setup_exchange(self):
+        self.jobs = {}
+        self.clip_peer = self.clip_hash = self.clip_handler = None
+        self.received = None
+        self.quick = getattr(self, 'quick', None)
+        for key in ('in', 'out'):
+            for verb in ('pause', 'cancel'):
+                action = Gio.SimpleAction.new(verb + '-' + key, None)
+                action.connect('activate', lambda a, v, k=key, op=verb:
+                               self.jobs[k].control(op) if k in self.jobs else None)
+                self.add_action(action)
+        for name in ('file', 'folder'):
+            action = Gio.SimpleAction.new('open-' + name, None)
+            action.connect('activate', lambda a, v, what=name: self.open_received(what))
+            self.add_action(action)
+
+    def open_received(self, what):
+        path = self.received
+        if path and path.is_file() and not path.is_symlink():
+            try:
+                Gio.AppInfo.launch_default_for_uri((path if what == 'file' else path.parent).as_uri(), None)
+            except GLib.Error as error:
+                self.notify_user('error', 'Не удалось открыть', str(error))
+
+    def quick_send(self, address, paths):
+        if address not in trust.devices():
+            self.notify_user('files', 'Телефон больше не доверенный')
+            return
+        self.start_files(address, paths)
+
+    def start_files(self, address, paths):
+        if 'out' in self.jobs:
+            self.notify_user('busy', 'Дождитесь окончания текущей отправки')
+            return
+        job = Job(self, 'out')
+        def send():
+            if not any(item['address'] == address for item in tether.phones()):
+                raise RuntimeError('Проверьте Bluetooth и сопряжение с телефоном.')
+            job.checkpoint()
+            return direct.send_phone(address, paths, self.transfer_progress(job))
+        self.background(send, lambda n, error: self.file_result(error or f'Отправлено файлов · {n}', error, job))
+
+    def folder_send(self):
+        dialog = Gtk.FileChooserDialog(title='Выберите папку', transient_for=self.window,
+                                       action=Gtk.FileChooserAction.SELECT_FOLDER)
+        dialog.add_buttons('Отмена', Gtk.ResponseType.CANCEL, 'Выбрать', Gtk.ResponseType.ACCEPT)
+        selected = dialog.get_filename() if dialog.run() == Gtk.ResponseType.ACCEPT else None
+        dialog.destroy()
+        if selected:
+            self.choose_android([selected])
+
+    def permissions(self, *_):
+        label, button = self.label, self.button
+        dialog = Gtk.Dialog(title='Доверенные телефоны', transient_for=self.window, modal=True,
+                            destroy_with_parent=True)
+        dialog.set_default_size(470, 340)
+        box = dialog.get_content_area()
+        box.set_border_width(18)
+        box.set_spacing(10)
+        select = Gtk.ComboBoxText()
+        box.add(select)
+        auto = Gtk.CheckButton(label='Принимать файлы без подтверждения')
+        clip = Gtk.CheckButton(label='Разрешить приём и отправку текста буфера')
+        for widget in (auto, clip):
+            box.add(widget)
+        box.add(label('Сохранение добавит телефон в меню Nautilus, Caja и Dolphin. Автоприём и буфер включайте только для личных устройств.'))
+        status = label('Поиск телефонов…')
+        names = {}
+        def changed(*_):
+            item = trust.devices().get(select.get_active_id(), {})
+            auto.set_active(bool(item.get('auto')))
+            clip.set_active(bool(item.get('clip')))
+            status.set_text('Доверенный телефон' if item else 'Доверие не установлено')
+        select.connect('changed', changed)
+        def loaded(items, error):
+            if not dialog.get_visible():
+                return
+            names.update({k: v['name'] for k, v in trust.devices().items()})
+            names.update({x['address']: x['name'] for x in items or [] if not tether.is_iphone(x)})
+            for address, name in names.items():
+                select.append(address, name + ' · ' + address)
+            if names:
+                select.set_active(0)
+            else:
+                status.set_text(error or 'Сначала выполните сопряжение Bluetooth.')
+        def save(remove):
+            peer = select.get_active_id()
+            if peer not in names:
+                return
+            try:
+                trust.save(peer, None if remove else names[peer], auto.get_active(), clip.get_active())
+                if peer == self.clip_peer and (remove or not clip.get_active()):
+                    self.stop_clip()
+                changed()
+                status.set_text('Доверие отозвано' if remove else 'Настройки сохранены')
+            except (OSError, ValueError) as error:
+                status.set_text(str(error))
+        row = Gtk.Box(spacing=8)
+        row.add(button('Доверять и сохранить', lambda _: save(False)))
+        row.add(button('Отозвать доверие', lambda _: save(True)))
+        box.add(row)
+        box.add(label('Синхронизация отправляет скопированный текст, включая возможные пароли. Остановится при закрытии окна.'))
+        row = Gtk.Box(spacing=8)
+        def sync(once):
+            peer = select.get_active_id()
+            if not trust.allowed(peer, 'clip'):
+                status.set_text('Разрешите обмен текстом и сохраните настройки.')
+                return
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            if once:
+                clipboard.request_text(lambda c, value, *_: self.push_clip(peer, value, True))
+                status.set_text('Читаем буфер…')
+            else:
+                self.stop_clip()
+                self.clip_peer = peer
+                self.clip_handler = clipboard.connect('owner-change', self.clip_changed)
+                status.set_text('Синхронизация включена до закрытия основного окна')
+                self.show_file_status('Буфер синхронизируется с ' + names[peer])
+        row.add(button('Отправить текст', lambda _: sync(True)))
+        row.add(button('Синхронизировать', lambda _: sync(False)))
+        row.add(button('Стоп', lambda _: (self.stop_clip(), status.set_text('Синхронизация остановлена'))))
+        box.add(row)
+        box.add(status)
+        dialog.add_button('Закрыть', Gtk.ResponseType.CLOSE)
+        dialog.connect('response', lambda *_: dialog.destroy())
+        dialog.show_all()
+        self.background(tether.phones, loaded)
+
+    def stop_clip(self):
+        if self.clip_handler:
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).disconnect(self.clip_handler)
+        self.clip_handler = self.clip_peer = None
+
+    def clip_changed(self, clipboard, *_):
+        peer = self.clip_peer
+        clipboard.request_text(lambda c, value, *_: self.push_clip(peer, value, False))
+
+    def push_clip(self, peer, value, once):
+        if not value or not trust.allowed(peer, 'clip') or (not once and peer != self.clip_peer):
+            return
+        digest = hashlib.sha256(value.encode()).digest()
+        if not once and digest == self.clip_hash:
+            return
+        self.clip_hash = digest
+        def send():
+            if not trust.allowed(peer, 'clip') or (not once and peer != self.clip_peer):
+                return
+            if not any(item['address'] == peer for item in tether.phones()):
+                raise RuntimeError('Телефон недоступен')
+            direct.send_clip(peer, value)
+        def finished(_, error):
+            if error or once:
+                self.notify_user('clip', 'Phone Link · Буфер', error or 'Текст отправлен')
+            self.release()
+        self.hold()
+        self.background(send, finished)
+
+    def accept_clip(self, address, text):
+        if not trust.allowed(address, 'clip'):
+            return False
+        done, result = Event(), []
+        def apply():
+            if not done.is_set() and trust.allowed(address, 'clip'):
+                self.clip_hash = hashlib.sha256(text.encode()).digest()
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+                self.notify_user('clip', 'Текст скопирован с телефона', address)
+                result.append(True)
+            done.set()
+        GLib.idle_add(apply)
+        done.wait(8)
+        done.set()
+        return bool(result)

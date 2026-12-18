@@ -44,7 +44,7 @@ public final class FileHarness {
             }
             if (args[0].startsWith("send")) {
                 List<FileProtocol.Entry> files = Arrays.asList(
-                    new FileProtocol.Entry("отчёт 1.bin", -1), new FileProtocol.Entry("empty", 0));
+                    new FileProtocol.Entry(args[0].equals("send-tree") ? "папка/подпапка/файл.bin" : "отчёт 1.bin", -1), new FileProtocol.Entry("empty", 0));
                 try { FileProtocol.send(s.getInputStream(), s.getOutputStream(), files,
                     i -> Files.newInputStream(dir.resolve(files.get(i).name)), (file, n, fast) -> {}, local, hotspot); }
                 catch (IOException e) { if (!args[0].equals("send-break")) throw e; }
@@ -54,6 +54,7 @@ public final class FileHarness {
                     public boolean confirm(List<FileProtocol.Entry> files) { return !args[0].equals("reject"); }
                     public OutputStream create(FileProtocol.Entry file) throws IOException {
                         dest = dir.resolve(file.name);
+                        Files.createDirectories(dest.getParent());
                         pending = Files.createTempFile(dir, "pending", "");
                         return Files.newOutputStream(pending);
                     }

@@ -12,7 +12,7 @@
       {"Name": "Кислов Ефим Романович", "Task": "Разработка отдельных функций"},
       {"Name": "Кислова Мария Романовна", "Task": "Вдохновение"}
     ],
-    "Version": "0.7.3"
+    "Version": "0.7.5"
   },
   "X-Plasma-API-Minimum-Version": "6.0",
   "X-Plasma-NotificationAreaCategory": "Hardware"

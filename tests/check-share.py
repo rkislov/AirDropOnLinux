@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory() as directory:
     paths = [str(Path(directory) / name) for name in ("отчёт 1.txt", "-$two & #.txt")]
     for path in paths:
         Path(path).touch()
-    for item in (Gio.File.new_for_path(directory), Gio.File.new_for_uri("smb://example/test")):
+    assert local_files([Gio.File.new_for_path(directory)]) == [directory]
+    for item in (Gio.File.new_for_uri("smb://example/test"),):
         try:
             local_files([item])
         except ValueError:

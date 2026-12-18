@@ -52,11 +52,13 @@ def diagnostics():
         lines.append(f"Сопряжённых телефонов Bluetooth на включённых адаптерах — {len(phones())}")
     except (OSError, RuntimeError, GLib.Error) as error:
         lines.append(f"Bluetooth — {error}")
-    lines.append("Android · PyBluez доступен" if importlib.util.find_spec("bluetooth") else "PyBluez не найден")
+    lines.append("Android · PyBluez доступен" if importlib.util.find_spec("bluetooth") else "Android · системный BlueZ SDP")
     try:
         result = subprocess.run(["owly", "doctor"], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, timeout=15)
         lines.append("AirDrop\n" + result.stdout.strip())
+    except FileNotFoundError:
+        lines.append("Для AirDrop нужен Owly. В переносимой сборке он не установлен.")
     except (OSError, subprocess.SubprocessError) as error:
         lines.append(f"Owly — {error}")
     return "\n\n".join(lines)

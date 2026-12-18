@@ -13,8 +13,8 @@ def local_files(files):
     paths = []
     for item in files:
         path = item.get_path()
-        if not path or not Path(path).is_file() or not os.access(path, os.R_OK):
-            raise ValueError("Выберите доступные для чтения локальные файлы без папок.")
+        if not path or Path(path).is_symlink() or not (Path(path).is_file() or Path(path).is_dir()) or not os.access(path, os.R_OK):
+            raise ValueError("Выберите доступные для чтения локальные файлы и папки.")
         paths.append(path)
     if not paths:
         raise ValueError("Не выбраны файлы.")

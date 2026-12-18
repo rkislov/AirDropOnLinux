@@ -1,4 +1,4 @@
-"""Cross-language PLF4 loopback. Run with PYTHONPATH=src and JDK 17+."""
+"""Cross-language PLF5 loopback. Run with PYTHONPATH=src and JDK 17+."""
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +30,7 @@ def peer(mode):
 
 
 def header(name, size):
-    return b'PLF4' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
+    return b'PLF5' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -227,4 +227,16 @@ with tempfile.TemporaryDirectory() as tmp:
                 result = phone / mode
         assert result.read_bytes() == data and state == ['released']
         assert events[0][3] == ('direct' if mode in ('p2p', 'send-p2p') else False)
-    print('PLF4 Java ↔ Python OK')
+    tree = root / 'папка'
+    nested = Path('папка/подпапка/файл.bin')
+    (root / nested).parent.mkdir(parents=True)
+    (root / nested).write_bytes(data)
+    with patch.object(direct, 'on_link', return_value=True):
+        with peer('receive') as link:
+            assert direct.send(link, [tree]) == 1
+        assert (phone / nested).read_bytes() == data
+        with peer('send-tree') as link:
+            directory = root / 'incoming'
+            received = direct.receive(link, directory, lambda _: True)
+        assert received[0] == directory / nested and received[0].read_bytes() == data
+    print('PLF5 Java ↔ Python OK')

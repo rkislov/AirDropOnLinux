@@ -3,9 +3,13 @@ from pathlib import Path
 import json
 import subprocess
 import sys
+
+# Gtk.init consumes the file-manager argument separator on import.
+_original_argv = sys.argv.copy()
 from threading import Event, Thread
 import time
 import direct
+import trust
 
 import gi
 
@@ -18,6 +22,7 @@ import relay
 from airdrop import OwlyProcess
 from integration import diagnostics, enable_icons
 from network import NearbyPhones, tag_hotspot, wifi_profiles
+from exchange import Exchange, Job
 from sharing import Inbox, local_files
 
 APP_ID = "ru.altlinux.PhoneLink"
@@ -52,7 +57,11 @@ def background(action, callback):
     Thread(target=run, daemon=True).start()
 
 
-class PhoneLink(Gtk.Application):
+class PhoneLink(Gtk.Application, Exchange):
+    background = staticmethod(background)
+    label = staticmethod(label)
+    button = staticmethod(button)
+
     def __init__(self, watch=False):
         flags = Gio.ApplicationFlags.HANDLES_OPEN
         if watch:
@@ -75,6 +84,7 @@ class PhoneLink(Gtk.Application):
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        self.setup_exchange()
         bus = self.get_dbus_connection()
         if bus:
             info = Gio.DBusNodeInfo.new_for_xml(
@@ -141,6 +151,9 @@ class PhoneLink(Gtk.Application):
             self.network_status.set_text(f"Не удалось сохранить настройку. {error}")
 
     def do_open(self, files, count, hint):
+        if hint and hint.startswith('quick-'):
+            self.quick_send(hint[6:], [f.get_path() for f in files if f.get_path()])
+            return
         self.activate()
         try:
             paths = local_files(files)
@@ -156,7 +169,8 @@ class PhoneLink(Gtk.Application):
             names += f"\n… и ещё {len(paths) - 5}"
         dialog.format_secondary_text(names)
         dialog.add_button("Отмена", Gtk.ResponseType.CANCEL)
-        dialog.add_button("AirDrop", 1)
+        if all(Path(path).is_file() for path in paths):
+            dialog.add_button("AirDrop", 1)
         dialog.add_button("Android", 2)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
 
@@ -238,6 +252,11 @@ class PhoneLink(Gtk.Application):
         background(connect, finished)
 
     def do_activate(self):
+        if self.quick:
+            address, paths = self.quick
+            self.quick = None
+            self.quick_send(address, paths)
+            return
         if self.request:
             address, self.request = self.request, None
             self.start_tether(address)
@@ -312,13 +331,15 @@ class PhoneLink(Gtk.Application):
         self.update_airdrop_controls()
 
         android = self.page(tabs, "Android")
-        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.3 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Оставьте Wi-Fi включённым. На совместимом адаптере Wi-Fi Direct работает одновременно с подключением к роутеру. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
+        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.5 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Оставьте Wi-Fi включённым. На совместимом адаптере Wi-Fi Direct работает одновременно с подключением к роутеру. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
         android.pack_start(button("Отправить файлы на Android…", lambda _: self.choose_android(self.choose_files())), False, False, 0)
+        android.pack_start(button("Отправить папку…", lambda _: self.folder_send()), False, False, 0)
+        android.pack_start(button("Доверенные телефоны и буфер обмена…", self.permissions), False, False, 0)
         self.file_status = label()
         android.pack_start(self.file_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.7.3 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.7.5 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -456,6 +477,7 @@ class PhoneLink(Gtk.Application):
         background(diagnostics, finished)
 
     def hide_receiver(self, *_):
+        self.stop_clip()
         if self.keep_running.get_active() and self.receiver_ready and not self.prompts:
             self.window.hide()
             self.send_notification("receiver", Gio.Notification.new(
@@ -567,20 +589,18 @@ class PhoneLink(Gtk.Application):
             dialog.destroy()
             if response != Gtk.ResponseType.ACCEPT or not address:
                 return
-            self.hold()
-            self.file_status.set_text("Подключаемся… Подтвердите приём на телефоне.")
-            background(lambda: direct.send_phone(address, paths, self.transfer_progress()),
-                       lambda n, error: self.file_result(error or f"Отправлено файлов · {n}", error))
+            self.start_files(address, paths)
 
         dialog.connect("response", selected)
         dialog.show_all()
         background(tether.phones, loaded)
 
-    def transfer_progress(self):
+    def transfer_progress(self, job):
         last = started = base = 0
         current = None
         def update(name, done, size, fast):
             nonlocal last, started, base, current
+            job.checkpoint()
             now = time.monotonic()
             if current != (name, fast) or done < base or not started:
                 current, started, base, last = (name, fast), now, done, 0
@@ -594,7 +614,7 @@ class PhoneLink(Gtk.Application):
                         minutes, seconds = divmod((size - done + rate - 1) // rate, 60)
                         value += f" · осталось {minutes}:{seconds:02d}"
                 mode = "Wi-Fi Direct" if fast == "direct" else "Wi-Fi" if fast else "Bluetooth"
-                GLib.idle_add(self.show_file_status, f"{name} · {mode} · {value}")
+                GLib.idle_add(job.display, f"{name} · {mode} · {value}")
             if done == size:
                 started = 0
         return update
@@ -603,16 +623,29 @@ class PhoneLink(Gtk.Application):
         if self.window:
             self.file_status.set_text(message)
 
-    def file_result(self, message, error):
+    def file_result(self, message, error, job, saved=None):
         self.show_file_status(message)
-        self.notify_user("files", "Ошибка передачи" if error else "Phone Link · Файлы", message)
-        self.release()
+        if saved:
+            self.received = saved[-1]
+            notice = Gio.Notification.new("Файлы получены")
+            notice.set_body(message)
+            notice.set_default_action("app.open-folder")
+            if len(saved) == 1 and self.received.suffix.lower() not in ('.desktop', '.sh', '.exe'):
+                notice.add_button("Открыть файл", "app.open-file")
+            notice.add_button("Показать в папке", "app.open-folder")
+            self.send_notification("files", notice)
+        else:
+            self.notify_user("files", "Ошибка передачи" if error else "Phone Link · Файлы", message)
+        job.finish()
 
     def incoming(self, inbox, device, link):
+        job = Job(self, 'in')
         folder = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
                       or Path.home() / "Downloads") / "Phone Link"
 
         def confirm(address, entries):
+            if trust.allowed(address, 'auto'):
+                return True
             answered = Event()
             accepted = []
             def ask():
@@ -653,15 +686,17 @@ class PhoneLink(Gtk.Application):
         def receive():
             with link:
                 address = inbox.peer(device, link)
-                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(), address)
+                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(job), address, self.accept_clip)
 
         def finished(paths, error):
             inbox.active = None
             self.withdraw_notification("incoming")
+            if paths is None and not error:
+                job.finish()
+                return
             message = f"Получено файлов · {len(paths)} · {folder}" if paths else "Приём отменён"
-            self.file_result(error or message, error)
+            self.file_result(error or message, error, job, paths)
 
-        self.hold()
         background(receive, finished)
 
     def toggle_radio(self, _):
@@ -832,12 +867,14 @@ class PhoneLink(Gtk.Application):
         self.update_airdrop_controls()
 
     def close_window(self, _):
+        self.stop_clip()
         self.stop_airdrop()
         self.pending = []
         self.window = None
 
 
 if __name__ == "__main__":
+    sys.argv[:] = _original_argv
     if sys.argv[1:] == ["--continuity"]:
         try:
             print(continuity.describe(*continuity.observe()))
@@ -872,6 +909,17 @@ if __name__ == "__main__":
             app.get_dbus_connection().flush_sync(None)
             sys.exit(0)
         app.request = sys.argv[2]
+        sys.exit(app.run(sys.argv[:1]))
+    if len(sys.argv) >= 5 and sys.argv[1] == "--quick" and sys.argv[3] == "--":
+        app = PhoneLink()
+        app.register(None)
+        address = sys.argv[2]
+        paths = [str(Path(p).absolute()) for p in sys.argv[4:]]
+        if app.get_is_remote():
+            app.open([Gio.File.new_for_path(path) for path in paths], "quick-" + address)
+            app.get_dbus_connection().flush_sync(None)
+            sys.exit(0)
+        app.quick = (address, paths)
         sys.exit(app.run(sys.argv[:1]))
     watch = sys.argv[1:] == ["--watch"]
     sys.exit(PhoneLink(watch).run(sys.argv[:1] if watch else sys.argv))

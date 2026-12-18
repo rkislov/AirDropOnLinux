@@ -65,8 +65,18 @@ final class FileInbox extends Thread implements Closeable {
         private final ContentResolver resolver = context.getContentResolver();
         private Uri pending;
         private boolean accepted;
+        private int index, count;
+        private FileProtocol.Entry previous;
+        private Uri saved;
 
         public boolean confirm(List<FileProtocol.Entry> files) {
+            count = files.size();
+            String pc = Boot.selected(context);
+            if (pc != null && pc.equals(Boot.settings(context).getString("autoFiles", null))
+                    && !stopped && !context.getSystemService(KeyguardManager.class).isDeviceLocked()) {
+                accepted = true;
+                return true;
+            }
             StringBuilder details = new StringBuilder(Boot.selected(context) + "\nDownload/Phone Link\n\n");
             for (FileProtocol.Entry file : files)
                 details.append(file.name).append(" · ").append(file.size < 0 ? "размер неизвестен"
@@ -95,11 +105,13 @@ final class FileInbox extends Thread implements Closeable {
 
         public OutputStream create(FileProtocol.Entry file) throws IOException {
             ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, file.name);
-            String ext = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+            int slash = file.name.lastIndexOf('/');
+            String leaf = file.name.substring(slash + 1);
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, leaf);
+            String ext = leaf.substring(leaf.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
             String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             values.put(MediaStore.MediaColumns.MIME_TYPE, mime == null ? "application/octet-stream" : mime);
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Phone Link");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Phone Link/" + file.name.substring(0, slash + 1));
             values.put(MediaStore.MediaColumns.IS_PENDING, 1);
             pending = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (pending == null) throw new IOException("Не удалось создать файл");
@@ -112,6 +124,7 @@ final class FileInbox extends Thread implements Closeable {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (resolver.update(pending, values, null, null) != 1) throw new IOException("Ошибка сохранения");
+            saved = pending;
             pending = null;
         }
 
@@ -148,18 +161,39 @@ final class FileInbox extends Thread implements Closeable {
                                 || peer.getBondState() != BluetoothDevice.BOND_BONDED
                                 || !peer.getAddress().equals(Boot.selected(context))) continue;
                         last = SystemClock.elapsedRealtime();
+                        PushbackInputStream input = new PushbackInputStream(socket.getInputStream(), 4);
+                        byte[] magic = new byte[4];
+                        new DataInputStream(input).readFully(magic);
+                        if (java.nio.ByteBuffer.wrap(magic).getInt() == TextSync.MAGIC) {
+                            TextSync.receive(context, peer.getAddress(), input, socket.getOutputStream());
+                            continue;
+                        }
+                        input.unread(magic);
                         FileSpeed meter = new FileSpeed();
-                        if (FileProtocol.receive(socket.getInputStream(), socket.getOutputStream(), target,
-                                (f, n, wifi) -> {
-                                    ready.complete(null);
-                                    last = SystemClock.elapsedRealtime();
-                                    String line = meter.update(f, n, wifi);
-                                    if (line != null) notices.notify(72, notice(f.name, line)
-                                            .setStyle(new Notification.BigTextStyle().bigText(line))
-                                            .setOnlyAlertOnce(true).setOngoing(true).build());
-                                }, FileSpeed.address(context), FileHotspot.available(context), new File(context.getCacheDir(), "files-plf2"),
-                                peer.getAddress()))
-                            notices.notify(71, notice("Файлы получены", "Download/Phone Link").build());
+                        try (TransferNotice.Job notification = new TransferNotice.Job(context, 72, () -> close(socket))) {
+                            if (FileProtocol.receive(input, socket.getOutputStream(), target,
+                                    (f, n, wifi) -> {
+                                        if (ready != null) ready.complete(null);
+                                        if (target.previous != f) { target.index++; target.previous = f; }
+                                        notification.checkpoint();
+                                        last = SystemClock.elapsedRealtime();
+                                        String line = meter.update(f, n, wifi);
+                                        if (line != null) notification.update(target.index + "/" + target.count + " · " + f.name, line);
+                                    }, FileSpeed.address(context), FileHotspot.available(context),
+                                    new File(context.getCacheDir(), "files-plf2"), peer.getAddress())) {
+                                Notification.Builder done = notice("Получено файлов · " + target.count, "Download/Phone Link");
+                                Intent show = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+                                done.setContentIntent(PendingIntent.getActivity(context, 73, show, PendingIntent.FLAG_IMMUTABLE));
+                                if (target.count == 1 && target.saved != null) {
+                                    Intent open = new Intent(Intent.ACTION_VIEW).setDataAndType(target.saved,
+                                            context.getContentResolver().getType(target.saved))
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    done.addAction(new Notification.Action.Builder(null, "Открыть файл",
+                                            PendingIntent.getActivity(context, 74, open, PendingIntent.FLAG_IMMUTABLE)).build());
+                                }
+                                notices.notify(71, done.setAutoCancel(true).build());
+                            }
+                        }
                     } catch (IOException | RuntimeException e) {
                         if (target.accepted && !stopped) notices.notify(71, notice("Передача прервана",
                                 "Для докачки отправьте тот же файл повторно").build());

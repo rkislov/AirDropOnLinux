@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Service
-MimeType=application/octet-stream;
+MimeType=application/octet-stream;inode/directory;
 X-KDE-Protocol=file
 X-KDE-Priority=TopLevel
 Actions=SendToPhone;

@@ -42,7 +42,9 @@ public final class Share extends Activity {
             status.setText("Сначала откройте Phone Link и выберите сопряжённый ПК.");
             return;
         }
-        if (getIntent().getAction() == null) {
+        if ("folder".equals(getIntent().getAction())) {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 2);
+        } else if (getIntent().getAction() == null) {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                     .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1);
         } else prepare(getIntent());
@@ -51,7 +53,17 @@ public final class Share extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null) finish();
-        else prepare(data);
+        else if (request == 2) {
+            status.setText("Проверяем содержимое папки…");
+            new Thread(() -> {
+                try {
+                    new TreeFiles(getContentResolver(), data.getData(), uris, files).collect();
+                    StringBuilder summary = new StringBuilder("Отправить папку на ПК " + address + "?\n");
+                    for (FileProtocol.Entry file : files) summary.append(file.name).append('\n');
+                    showFiles(summary);
+                } catch (IOException | RuntimeException e) { result("Не удалось открыть папку · " + e.getMessage()); }
+            }).start();
+        } else prepare(data);
     }
 
     private void prepare(Intent data) {
@@ -68,7 +80,7 @@ public final class Share extends Activity {
             for (Uri uri : uris)
                 if (uri == null || !"content".equals(uri.getScheme())) throw new IllegalArgumentException();
         } catch (RuntimeException e) {
-            status.setText("Выберите от 1 до 64 файлов через «Поделиться».");
+            status.setText("Выберите от 1 до 1024 файлов через «Поделиться».");
             return;
         }
         new Thread(() -> {
@@ -79,19 +91,23 @@ public final class Share extends Activity {
                     try (Cursor cursor = getContentResolver().query(uri, columns, null, null, null)) {
                         if (cursor == null || !cursor.moveToFirst()) throw new IOException("Файл недоступен");
                         int n = cursor.getColumnIndex(columns[0]), s = cursor.getColumnIndex(columns[1]);
-                        FileProtocol.Entry file = new FileProtocol.Entry(n < 0 ? null : cursor.getString(n),
+                        FileProtocol.Entry file = new FileProtocol.Entry(FileProtocol.component(n < 0 ? null : cursor.getString(n)),
                                 s < 0 || cursor.isNull(s) ? -1 : cursor.getLong(s));
                         files.add(file);
                         summary.append(file.name).append('\n');
                     }
                 }
-                runOnUiThread(() -> {
-                    status.setText(summary);
-                    action.setText("Отправить · " + files.size());
-                    action.setOnClickListener(v -> startTransfer());
-                });
+                showFiles(summary);
             } catch (IOException | RuntimeException e) { result("Не удалось прочитать файлы · " + e.getMessage()); }
         }).start();
+    }
+
+    private void showFiles(StringBuilder summary) {
+        runOnUiThread(() -> {
+            status.setText(summary);
+            action.setText("Отправить · " + files.size());
+            action.setOnClickListener(v -> startTransfer());
+        });
     }
 
     private void result(String text) {
@@ -119,15 +135,18 @@ public final class Share extends Activity {
                 BluetoothDevice pc = getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address);
                 if (!address.equals(Boot.selected(this)) || pc.getBondState() != BluetoothDevice.BOND_BONDED)
                     throw new IOException("Повторите сопряжение");
-                try (BluetoothSocket socket = pc.createRfcommSocketToServiceRecord(FileProtocol.DESKTOP)) {
+                try (BluetoothSocket socket = pc.createRfcommSocketToServiceRecord(FileProtocol.DESKTOP);
+                     TransferNotice.Job notification = new TransferNotice.Job(this, 75, this::disconnect)) {
                     current = socket;
                     if (closed) return;
                     socket.connect();
                     FileSpeed meter = new FileSpeed();
                     FileProtocol.send(socket.getInputStream(), socket.getOutputStream(), files,
                             i -> getContentResolver().openInputStream(uris.get(i)), (file, done, wifi) -> {
+                                notification.checkpoint();
                                 last = SystemClock.elapsedRealtime();
                                 String line = meter.update(file, done, wifi);
+                                if (line != null) notification.update((files.indexOf(file) + 1) + "/" + files.size() + " · " + file.name, line);
                                 if (line != null) runOnUiThread(() -> status.setText(file.name + "\n" + line));
                             }, FileSpeed.address(this), FileHotspot.available(this));
                     result("Сохранено на ПК · " + files.size());

@@ -9,7 +9,20 @@ BT_SECURITY_MEDIUM = 2
 
 
 def service_port(address, uuid=SERVICE):
-    import bluetooth
+    try:
+        import bluetooth
+    except ImportError:
+        from pathlib import Path
+        import subprocess
+        try:
+            result = subprocess.run([sys.executable, '-I', str(Path(__file__).with_name('sdp.py')),
+                                     address, uuid], capture_output=True, timeout=9)
+            port = int(result.stdout.strip())
+            if result.returncode == 0 and 1 <= port <= 30:
+                return port
+        except (ValueError, subprocess.TimeoutExpired):
+            pass
+        raise RuntimeError("Служба Phone Link недоступна на телефоне.") from None
     services = bluetooth.find_service(address=address, uuid=uuid)
     ports = {s["port"] for s in services if s.get("protocol") == "RFCOMM"
              and s.get("host", "").upper() == address and s.get("port") in range(1, 31)}

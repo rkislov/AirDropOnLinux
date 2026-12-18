@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.7.3
+Version: 0.7.5
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT
@@ -9,7 +9,7 @@ BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-decl
 BuildRequires: rust rust-cargo libdbus-devel
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon NetworkManager-bluetooth
 Requires: tun2socks >= 2.6.0
-Requires: python3-module-cryptography nautilus-python python3-module-pybluez
+Requires: python3-module-cryptography nautilus-python python3-module-caja python3-module-pybluez
 Requires: iw iproute2 polkit bluez usbmuxd hostapd
 
 %add_findprov_skiplist %_prefix/lib/alt-phone-link/*
@@ -47,6 +47,7 @@ fi
 
 %files
 /etc/xdg/autostart/phone-link-watch.desktop
+%_datadir/caja-python/extensions/phone_link_menu.py
 %_datadir/nautilus-python/extensions/phone_link_menu.py
 %_datadir/kio/servicemenus/phone-link-send.desktop
 %doc README.md LICENSE NOTICE
@@ -70,6 +71,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.5-alt0.1
+- Combine 0.7.4 and 0.7.5 with trusted sharing, clipboard and folder transfer.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.3-alt0.1
 - Add concurrent Wi-Fi Direct file transfers on compatible adapters.
 

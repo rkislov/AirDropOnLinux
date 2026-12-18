@@ -1,6 +1,5 @@
 [Desktop Entry]
 Type=Application
 Name=Phone Link discovery
-OnlyShowIn=GNOME;KDE;
 Exec=/usr/bin/alt-phone-link --watch
 NoDisplay=true

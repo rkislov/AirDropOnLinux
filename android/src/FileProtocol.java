@@ -6,24 +6,33 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
 
-/** PLF4, identical framing in both directions. Sizes may be unknown for content URIs. */
+/** PLF5, identical framing in both directions. Sizes may be unknown for content URIs. */
 final class FileProtocol {
     static final UUID ANDROID = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a1");
     static final UUID DESKTOP = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a2");
     static final long LIMIT = 8L << 30;
-    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4634;
+    static final int COUNT = 1024, CHUNK = 32768, MAGIC = 0x504c4635;
 
     static final class Entry {
         final String name;
         final long size;
         Entry(String name, long size) throws IOException {
-            if (name == null || name.trim().isEmpty() || name.equals(".") || name.equals("..")
-                || name.contains("/") || name.contains("\\") || name.getBytes(StandardCharsets.UTF_8).length > 220
-                || name.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT)
-                || size < -1 || size > LIMIT) throw new IOException("Недопустимое имя или размер файла");
+            if (name == null || name.getBytes(StandardCharsets.UTF_8).length > 1024
+                    || size < -1 || size > LIMIT) throw new IOException("Недопустимое имя или размер файла");
+            String[] parts = name.split("/", -1);
+            if (parts.length > 24 || parts[0].equals(".phone-link-resume")) throw new IOException("Недопустимый путь");
+            for (String part : parts) component(part);
             this.name = name;
             this.size = size;
         }
+    }
+
+    static String component(String name) throws IOException {
+        if (name == null || name.trim().isEmpty() || name.equals(".") || name.equals("..")
+                || name.contains("/") || name.contains("\\") || name.getBytes(StandardCharsets.UTF_8).length > 220
+                || name.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT))
+            throw new IOException("Недопустимое имя файла");
+        return name;
     }
 
     interface Source { InputStream open(int index) throws IOException; }
@@ -42,7 +51,7 @@ final class FileProtocol {
 
     static void send(InputStream in, OutputStream out, List<Entry> files, Source source, Progress progress, InetAddress address, FileLink.Hotspot hotspot)
             throws IOException {
-        if (files.isEmpty() || files.size() > COUNT) throw new IOException("Выберите от 1 до 64 файлов");
+        if (files.isEmpty() || files.size() > COUNT) throw new IOException("Выберите от 1 до 1024 файлов");
         DataOutputStream wire = new DataOutputStream(new BufferedOutputStream(out, CHUNK));
         wire.writeInt(MAGIC);
         wire.writeShort(files.size());
@@ -137,7 +146,7 @@ final class FileProtocol {
         long sum = 0;
         for (int i = 0; i < count; i++) {
             int length = wire.readUnsignedShort();
-            if (length < 1 || length > 220) throw new IOException("Неверная длина имени");
+            if (length < 1 || length > 1024) throw new IOException("Неверная длина имени");
             byte[] raw = new byte[length];
             wire.readFully(raw);
             String name = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
