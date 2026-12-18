@@ -7,7 +7,7 @@ icondir = $(prefix)/share/icons/hicolor/scalable/status
 install:
 	install -d "$(DESTDIR)$(libdir)" "$(DESTDIR)$(prefix)/bin" "$(DESTDIR)$(appdir)"
 	install -m 755 src/phone_link.py "$(DESTDIR)$(libdir)/phone_link.py"
-	install -m 644 src/airdrop.py src/network.py src/integration.py "$(DESTDIR)$(libdir)"
+	install -m 644 src/airdrop.py src/network.py src/integration.py src/discovery.py src/sharing.py src/phone.pattern "$(DESTDIR)$(libdir)"
 	ln -sfn "../lib/alt-phone-link/phone_link.py" "$(DESTDIR)$(prefix)/bin/alt-phone-link"
 	install -m 644 data/ru.altlinux.PhoneLink.desktop "$(DESTDIR)$(appdir)"
 	install -Dm 644 data/icons/phone-hotspot-symbolic.svg "$(DESTDIR)$(icondir)/phone-hotspot-symbolic.svg"
@@ -30,3 +30,8 @@ install-icons: libphonelink.so
 	install -m644 data/icons/phone-hotspot-symbolic.svg "$(DESTDIR)$(plasmapath)/contents/ui/rings.svg"
 	install -Dm644 plasma/qmldir "$(DESTDIR)$(qmlpath)/qmldir"
 	install -m755 libphonelink.so "$(DESTDIR)$(qmlpath)"
+	install -Dm644 data/phone-link-watch.desktop "$(DESTDIR)/etc/xdg/autostart/phone-link-watch.desktop"
+	install -Dm644 data/nautilus/phone_link_menu.py "$(DESTDIR)$(prefix)/share/nautilus-python/extensions/phone_link_menu.py"
+	install -Dm644 data/phone-link-send.desktop "$(DESTDIR)$(prefix)/share/kio/servicemenus/phone-link-send.desktop"
+	sed 's|^|export const phonePattern = /|; s|$$|/i;|' src/phone.pattern > "$(DESTDIR)$(gnomepath)/phones.mjs"
+	install -m644 "$(DESTDIR)$(gnomepath)/phones.mjs" "$(DESTDIR)$(plasmapath)/contents/ui/phones.mjs"

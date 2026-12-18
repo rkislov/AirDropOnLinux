@@ -4,6 +4,7 @@ from gi.repository import Gdk
 
 app = PhoneLink()
 app.refresh_network = lambda: None
+app.nearby_changed = lambda *_: None
 pages = iter(["hotspot", "airdrop", "quick-share"])
 
 
@@ -20,8 +21,10 @@ def capture():
 
 
 def setup(*_):
+    app.nearby = ["iPhone", "Pixel 9"]
+    app.show_nearby()
     app.marked.add("demo")
-    app.wifi.append("demo", "iPhone  ·  модем")
+    app.wifi.append("demo", "iPhone  ·  авто")
     app.wifi.set_active(0)
     app.receivers.append("demo", "iPhone")
     app.receivers.set_active(0)

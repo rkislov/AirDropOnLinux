@@ -14,7 +14,8 @@ if sys.argv[1:] == ["--unmark-pixel"]:
     pixel = dbus.Interface(obj, name + ".Settings.Connection")
     settings = pixel.GetSettings()
     assert settings["connection"]["id"] == "Pixel 9"
-    settings["user"]["data"] = dbus.Dictionary({}, signature="ss", variant_level=1)
+    settings["user"] = {"data": dbus.Dictionary(
+        {"org.altlinux.phone-link.hotspot": "no"}, signature="ss", variant_level=1)}
     pixel.Update(settings)
     sys.exit(0)
 
@@ -29,6 +30,4 @@ for index, ssid in enumerate(["iPhone", "Pixel 9", "Home Wi-Fi"]):
     connection = dbus.Interface(bus.get_object(name, path), name + ".Settings.Connection")
     profile = connection.GetSettings()
     profile["802-11-wireless"].pop("mac-address", None)
-    profile["user"] = {"data": dbus.Dictionary(
-        {"org.altlinux.phone-link.hotspot": "yes"}, signature="ss", variant_level=1)}
     connection.Update(profile)

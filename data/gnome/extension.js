@@ -1,3 +1,4 @@
+import {phonePattern} from './phones.mjs';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -32,9 +33,11 @@ export default class PhoneLink extends Extension {
                 const icon = row._signalIcon;
                 if (!icon)
                     continue;
-                const marked = !reset && profiles.some(profile =>
-                    profile.get_setting_by_name('user')?.get_data('org.altlinux.phone-link.hotspot') === 'yes' &&
-                    [...(network._accessPoints ?? [])].some(ap => ap.connection_valid(profile)));
+                const choices = profiles.filter(profile =>
+                    [...(network._accessPoints ?? [])].some(ap => ap.connection_valid(profile)))
+                    .map(p => p.get_setting_by_name('user')?.get_data('org.altlinux.phone-link.hotspot'));
+                const marked = !reset && (choices.includes('yes') ||
+                    (!choices.includes('no') && phonePattern.test(network.name ?? '')));
                 if (marked && icon.icon_name !== rings)
                     icon.icon_name = rings;
                 else if (!marked && icon.icon_name === rings)

@@ -9,6 +9,7 @@ export PYTHONPATH=/usr/lib/alt-phone-link
 python3 -c "from network import tag_hotspot; tag_hotspot('$uuid', True)"
 alt-phone-link --hotspots | grep -Fx "$uuid"
 {
+    sed 's/^export //' /usr/share/gnome-shell/extensions/phone-link@altlinux.ru/phones.mjs
     echo 'const Extension = class {};'
     sed '/^import /d; s/export default class/class/' data/gnome/extension.js
     cat <<JS
@@ -26,6 +27,7 @@ if (row._signalIcon.icon_name !== 'wifi') throw Error('missing wifi');
 JS
 } > "$temp/test.js"
 gjs "$temp/test.js"
+cp /usr/share/plasma/plasmoids/ru.altlinux.phonelink/contents/ui/phones.mjs "$temp/"
 {
     sed '/^import org.kde/d; s/^PlasmoidItem {/Window { visible: true; width: 400; height: 300/; /Plasmoid.status/d; $d' data/plasma/contents/ui/main.qml
     cat <<QML

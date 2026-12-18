@@ -1,0 +1,1 @@
+(?:^|[\s_()’'.,-])(?:iphone(?:[ _-]?\d{1,2})?|айфон(?:[ _-]?\d{1,2})?|pixel(?:[ _-]?\d{1,2}a?)?|galaxy(?:[ _-]+(?:[asmfz]\d{1,3}[a-z]?|note|fold|flip|z))?|redmi|poco|xiaomi|oneplus|realme|honor|huawei|motorola|android(?:[ _-]?(?:ap[0-9a-f]{0,6}|hotspot))?)(?:$|[\s_()’'.,+-])

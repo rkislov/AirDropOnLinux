@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.3.0
+Version: 0.4.0
 Release: alt1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
@@ -9,6 +9,7 @@ BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-decl
 BuildRequires: rust rust-cargo libdbus-devel libgtk4-devel libadwaita-devel protobuf-compiler
 BuildRequires: meson gettext-tools libgtk4-gir libadwaita-gir blueprint-compiler
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon
+Requires: nautilus-python
 Requires: polkit bluez usbmuxd hostapd libadwaita-gir
 
 %add_findprov_skiplist %_prefix/lib/alt-phone-link/*
@@ -50,6 +51,9 @@ if test -d /run/systemd/system; then
 fi
 
 %files
+/etc/xdg/autostart/phone-link-watch.desktop
+%_datadir/nautilus-python/extensions/phone_link_menu.py
+%_datadir/kio/servicemenus/phone-link-send.desktop
 %doc README.md LICENSE NOTICE
 %_bindir/alt-phone-link
 %_prefix/lib/alt-phone-link/
@@ -80,5 +84,8 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.4.0-alt1
+- Discover phone hotspots and send files from Nautilus and Dolphin.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.3.0-alt1
 - Bundle both sharing engines, diagnostics and desktop integrations.

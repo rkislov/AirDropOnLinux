@@ -1,4 +1,5 @@
 import QtQuick
+import "phones.mjs" as Phones
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
 import ru.altlinux.phonelink 1.0
@@ -14,7 +15,9 @@ PlasmoidItem {
         Binding {
             property: "icon"
             value: Qt.resolvedUrl("rings.svg")
-            when: !!target && !!target.model && networks.marked.includes(target.model.Uuid)
+            when: !!target && !!target.model && (target.model.Uuid
+                ? networks.marked.includes(target.model.Uuid)
+                : Phones.phonePattern.test(target.model.Ssid || ""))
             restoreMode: Binding.RestoreBindingOrValue
         }
     }
