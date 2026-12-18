@@ -8,6 +8,19 @@ mock=$!
 trap 'kill "$mock" ${shell_pid:-} ${compositor:-} 2>/dev/null || true' EXIT
 timeout 10 gdbus wait --system org.freedesktop.NetworkManager
 python3 networks.py
+if [[ ${BLUETOOTH_TEST:-0} == 1 ]]; then
+    python3 -m dbusmock -t bluez5 >"$HOME/bluez.log" 2>&1 &
+    timeout 10 gdbus wait --system org.bluez
+    python3 phones.py
+    alt-phone-link --phones
+    mkdir "$HOME/bin"
+    cat > "$HOME/bin/nmcli" <<'STUB'
+#!/bin/sh
+echo "$@" >> "$SCREEN_DIR/commands"
+STUB
+    chmod +x "$HOME/bin/nmcli"
+    export PATH="$HOME/bin:$PATH"
+fi
 if [[ $XDG_CURRENT_DESKTOP == GNOME ]]; then
     alt-phone-link --enable-icons
     gnome-shell --wayland --nested --wayland-display=wayland-test &
@@ -57,6 +70,21 @@ open_networks() {
 
 xdotool key Escape sleep .6
 open_networks marked
+if [[ ${BLUETOOTH_TEST:-0} == 1 ]]; then
+    sleep 4
+    GDK_BACKEND=x11 python3 capture.py "$SCREEN_DIR/phones.png"
+    test ! -f "$SCREEN_DIR/commands"
+    if [[ $XDG_CURRENT_DESKTOP == GNOME ]]; then
+        xdotool mousemove 515 289 sleep .3 click 1
+    else
+        xdotool mousemove 654 129 sleep .3 click 1
+    fi
+    sleep 2
+    cat "$SCREEN_DIR/commands"
+    grep -F 'bluetooth.bdaddr 02:00:00:00:01:01 bluetooth.type panu autoconnect no' "$SCREEN_DIR/commands"
+    grep -F 'connection up uuid' "$SCREEN_DIR/commands"
+    exit 0
+fi
 xdotool key Escape sleep .4 key Escape sleep .6
 python3 networks.py --unmark-pixel
 test "$(alt-phone-link --hotspots | wc -l)" = 1

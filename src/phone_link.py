@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 from pathlib import Path
+import json
 import subprocess
+import tether
 import sys
 from threading import Thread
 
@@ -52,6 +54,8 @@ class PhoneLink(Gtk.Application):
         if watch:
             flags |= Gio.ApplicationFlags.IS_SERVICE
         super().__init__(application_id=APP_ID, flags=flags)
+        self.request = None
+        self.connecting = False
         self.watch = watch
         self.pending = []
         self.nearby = []
@@ -71,6 +75,9 @@ class PhoneLink(Gtk.Application):
         show = Gio.SimpleAction.new("show", None)
         show.connect("activate", lambda *_: self.activate())
         self.add_action(show)
+        modem = Gio.SimpleAction.new("tether", GLib.VariantType.new("s"))
+        modem.connect("activate", lambda _, value: self.start_tether(value.get_string()))
+        self.add_action(modem)
         try:
             self.monitor = NearbyPhones(self.nearby_changed)
         except GLib.Error as error:
@@ -152,7 +159,26 @@ class PhoneLink(Gtk.Application):
         self.pending_row.set_visible(bool(paths))
         self.send_button.set_label("Отправить" if paths else "Выбрать файлы…")
 
+    def start_tether(self, address):
+        if self.connecting:
+            return
+        self.connecting = True
+        self.hold()
+        self.notify_user("modem", "Подключение к телефону…")
+
+        def finished(name, error):
+            self.connecting = False
+            self.notify_user("modem", "Ошибка подключения" if error else "Модем подключён",
+                             error or name)
+            self.release()
+
+        background(lambda: tether.connect(address), finished)
+
     def do_activate(self):
+        if self.request:
+            address, self.request = self.request, None
+            self.start_tether(address)
+            return
         if self.window is None:
             self.build_window()
         self.refresh_network()
@@ -190,7 +216,7 @@ class PhoneLink(Gtk.Application):
         self.wifi.connect("changed", lambda _: self.update_network_controls())
         self.network_status = label()
         internet.pack_start(self.network_status, False, False, 0)
-        internet.pack_start(label("После установки пакета заново войдите в сеанс GNOME или KDE. Режим модема включается на телефоне."), False, False, 0)
+        internet.pack_start(label("После установки пакета заново войдите в сеанс GNOME или KDE. Для запуска модема из меню сети откройте вкладку Bluetooth."), False, False, 0)
 
         airdrop = self.page(tabs, "AirDrop")
         airdrop.pack_start(label("Для отправки на iPhone включите видимость AirDrop «Для всех на 10 минут». Некоторые Wi‑Fi-адаптеры отключают обычную сеть на время сеанса."), False, False, 0)
@@ -230,6 +256,18 @@ class PhoneLink(Gtk.Application):
         self.packet_status = label()
         android.pack_start(self.packet_status, False, False, 0)
 
+        bt = self.page(tabs, "Bluetooth")
+        bt.pack_start(label("Сопрягите телефон с компьютером. Для интернета по Bluetooth разрешите режим модема на телефоне."), False, False, 0)
+        self.phone = Gtk.ComboBoxText()
+        self.phone.connect("changed", self.select_phone)
+        self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
+        self.target = Gtk.ComboBoxText()
+        self.network_row(bt, "Подключение из меню сети", self.target, button("Сохранить", self.save_phone))
+        bt.pack_start(label("Для Wi-Fi сначала сохраните сеть. На телефоне настройте автоматизацию «При подключении к этому ПК по Bluetooth → включить режим модема». Могут подключиться и другие профили, включая звук."), False, False, 0)
+        self.bt_status = label()
+        bt.pack_start(self.bt_status, False, False, 0)
+        tabs.connect("switch-page", lambda _, page, index: self.load_phones() if index == 3 else None)
+
         checks = self.page(tabs, "Диагностика")
         self.check_button = button("Проверить систему", self.check_system)
         self.report = label("Проверка покажет состояние NetworkManager, Packet и отчёт owly doctor.")
@@ -239,6 +277,50 @@ class PhoneLink(Gtk.Application):
         self.update_network_controls()
         self.window.show_all()
         self.set_pending([])
+
+    def select_phone(self, _):
+        address = self.phone.get_active_id()
+        if address:
+            target = self.saved.get(address) or "pan"
+            if not self.target.set_active_id(target):
+                self.target.set_active(-1)
+                self.bt_status.set_text("Сохранённая сеть недоступна. Выберите другую.")
+
+    def load_phones(self, *_):
+        self.phone.remove_all()
+        self.target.remove_all()
+        self.bt_status.set_text("Поиск сопряжённых телефонов…")
+
+        def loaded(result, error):
+            if not self.window:
+                return
+            if error:
+                self.bt_status.set_text(error)
+                return
+            phones, profiles = result
+            self.saved = {p["address"]: p["profile"] for p in phones}
+            self.target.remove_all()
+            self.target.append("pan", "Bluetooth-модем (PAN)")
+            for p in profiles:
+                self.target.append(p.uuid, f"Wi-Fi · {p.name} ({p.uuid[:8]})")
+            self.phone.remove_all()
+            self.bt_status.set_text("" if phones else "Включите Bluetooth и выполните сопряжение.")
+            for p in phones:
+                self.phone.append(p["address"], p["name"] + " · " + p["address"])
+            self.phone.set_active(0)
+
+        background(lambda: (tether.phones(), wifi_profiles()), loaded)
+
+    def save_phone(self, _):
+        address, target = self.phone.get_active_id(), self.target.get_active_id()
+        if not address or not target:
+            return
+        try:
+            self.saved[address] = None if target == "pan" else target
+            tether.save(address, self.saved[address])
+            self.bt_status.set_text("Сохранено. Откройте меню сети и выберите телефон.")
+        except (OSError, GLib.Error, RuntimeError) as error:
+            self.bt_status.set_text(str(error))
 
     def check_system(self, _):
         self.check_button.set_sensitive(False)
@@ -533,6 +615,13 @@ class PhoneLink(Gtk.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["--phones"], ["--scan"]):
+        try:
+            print(json.dumps(tether.phones(sys.argv[1] == "--scan")))
+        except (GLib.Error, OSError, RuntimeError) as error:
+            print(error, file=sys.stderr)
+            print("[]")
+        sys.exit(0)
     if sys.argv[1:] == ["--enable-icons"]:
         enable_icons()
         sys.exit(0)
@@ -546,5 +635,14 @@ if __name__ == "__main__":
         sys.exit(0)
     GLib.set_prgname(APP_ID)
     GLib.set_application_name("Связь с телефоном")
+    if len(sys.argv) == 3 and sys.argv[1] == "--tether":
+        app = PhoneLink()
+        app.register(None)
+        if app.get_is_remote():
+            app.activate_action("tether", GLib.Variant("s", sys.argv[2]))
+            app.get_dbus_connection().flush_sync(None)
+            sys.exit(0)
+        app.request = sys.argv[2]
+        sys.exit(app.run(sys.argv[:1]))
     watch = sys.argv[1:] == ["--watch"]
     sys.exit(PhoneLink(watch).run(sys.argv[:1] if watch else sys.argv))

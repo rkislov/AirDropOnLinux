@@ -6,7 +6,7 @@
 
 ```sh
 apt-get update
-apt-get install -y ./dist/alt-phone-link-0.3.0-alt1.$(uname -m).rpm \
+apt-get install -y ./dist/alt-phone-link-0.5.0-alt1.$(uname -m).rpm \
     xvfb-run xorg-xvfb dbus-tools fonts-ttf-dejavu plasma-workspace \
     plasma-desktop plasma-nm gnome-shell xdotool python3-module-dbusmock
 ```
@@ -22,4 +22,11 @@ LANG=C.UTF-8 bash tests/wayland/run.sh KDE
 
 В начале вывода указан каталог со снимками `marked.png` и `unmarked.png`. Сравнение областей значков проверяет, что после повторного открытия меню изменился только значок Pixel. Форму колец проверьте визуально. Координаты рассчитаны на GNOME Shell 48.5 и Plasma 6.7.6 со стандартным масштабом, английским интерфейсом и шрифтом DejaVu.
 
-Проверка не передаёт файлы, не проверяет Bluetooth, AWDL или доступ в интернет. В контейнере ожидаемы сообщения об отсутствии Bluetooth и некоторых служб рабочего стола.
+Для отдельной проверки Bluetooth выполните
+
+```sh
+BLUETOOTH_TEST=1 LANG=C.UTF-8 bash tests/wayland/run.sh GNOME
+BLUETOOTH_TEST=1 LANG=C.UTF-8 bash tests/wayland/run.sh KDE
+```
+
+В этом режиме BlueZ имитирует два сопряжённых телефона и один посторонний. Сценарий сохраняет снимок `phones.png`, проверяет отсутствие самопроизвольных команд и нажимает строку Pixel. Тестовая замена nmcli фиксирует создание PAN и активацию профиля. Проверка не передаёт файлы и не проверяет радиосвязь, AWDL или доступ в интернет. В контейнере ожидаемы сообщения об отсутствии Bluetooth и некоторых служб рабочего стола.

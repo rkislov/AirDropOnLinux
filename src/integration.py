@@ -6,6 +6,7 @@ import subprocess
 from gi.repository import Gio, GLib
 
 from network import wifi_profiles
+from tether import phones
 
 EXTENSION = "phone-link@altlinux.ru"
 
@@ -47,6 +48,10 @@ def diagnostics():
         lines.append(f"Профилей Wi-Fi — {len(profiles)}, отмечено — {sum(p.marked for p in profiles)}")
     except (RuntimeError, GLib.Error) as error:
         lines.append(f"NetworkManager — {error}")
+    try:
+        lines.append(f"Сопряжённых телефонов Bluetooth на включённых адаптерах — {len(phones())}")
+    except (OSError, RuntimeError, GLib.Error) as error:
+        lines.append(f"Bluetooth — {error}")
     lines.append("Packet установлен" if shutil.which("packet") else "Packet не найден")
     try:
         result = subprocess.run(["owly", "doctor"], stdout=subprocess.PIPE,

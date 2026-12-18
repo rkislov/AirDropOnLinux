@@ -36,4 +36,8 @@ PY
 sleep 2
 test "$(grep -c 'Notify ' "$HOME/notifications")" = 1
 kill -0 "$pid"
+# The desktop action must reach the running watcher without opening GTK.
+alt-phone-link --tether 02:00:00:00:01:99
+sleep 1
+grep 'Notify .*Ошибка подключения' "$HOME/notifications"
 TEST

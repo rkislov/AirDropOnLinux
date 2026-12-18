@@ -1,0 +1,175 @@
+"""Bluetooth phone discovery and explicit NetworkManager activation."""
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import time
+import uuid
+
+from gi.repository import Gio, GLib
+from discovery import is_phone
+from network import network_manager
+
+BLUEZ = "org.bluez"
+DEVICE = BLUEZ + ".Device1"
+ADAPTER = BLUEZ + ".Adapter1"
+NAP = "00001116-0000-1000-8000-00805f9b34fb"
+CONFIG = Path(GLib.get_user_config_dir()) / "alt-phone-link" / "tether.json"
+
+
+def bindings():
+    try:
+        result = json.loads(CONFIG.read_text())
+    except FileNotFoundError:
+        return {}
+    except (ValueError, UnicodeError):
+        result = None
+    if not isinstance(result, dict) or not all(isinstance(v, str) for v in result.values()):
+        raise RuntimeError(f"Проверьте настройки в {CONFIG}")
+    return result
+
+
+def save(address, profile):
+    data = bindings()
+    if profile:
+        data[address] = profile
+    else:
+        data.pop(address, None)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    GLib.file_set_contents(str(CONFIG), json.dumps(data).encode())
+
+
+def call(bus, path, interface, method, timeout=2500):
+    return bus.call_sync(BLUEZ, path, interface, method, None, None,
+                         Gio.DBusCallFlags.NO_AUTO_START, timeout, None).unpack()
+
+
+def objects(bus):
+    return call(bus, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
+
+
+def paired(tree, mapping):
+    for path, interfaces in tree.items():
+        d = interfaces.get(DEVICE, {})
+        if not d.get("Paired") or d.get("Blocked"):
+            continue
+        if not tree.get(d.get("Adapter"), {}).get(ADAPTER, {}).get("Powered"):
+            continue
+        address = d.get("Address", "").upper()
+        if not re.fullmatch(r"(?:[A-F0-9]{2}:){5}[A-F0-9]{2}", address):
+            continue
+        major = d.get("Class", 0) & 0x1f00
+        nap = NAP in [u.lower() for u in d.get("UUIDs", [])]
+        name = " ".join((d.get("Alias") or d.get("Name") or address).split())[:36]
+        if major != 0x200 and not d.get("Icon", "").startswith("phone") and not (
+                not major and (nap or is_phone(name)) and d.get("Icon", "") in ("", "smartphone")):
+            continue
+        profile = mapping.get(address)
+        connected = d.get("Connected", False)
+        mode = "Wi-Fi" if profile else "Bluetooth"
+        status = "на связи" if connected else "рядом" if "RSSI" in d else "сопряжён"
+        yield dict(address=address, name=name, path=path, connected=connected,
+                   profile=profile, label=f"{name} · {mode} · {status}")
+
+
+def phones(scan=False):
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    mapping = bindings()
+    tree = objects(bus)
+    result = list(paired(tree, mapping))
+    if not scan or not result or all(p["connected"] for p in result):
+        return result
+    # Acquire only our own short discovery session, never change radio power.
+    started = []
+    try:
+        for path, interfaces in tree.items():
+            adapter = interfaces.get(ADAPTER, {})
+            if adapter.get("Powered") and not adapter.get("Discovering"):
+                try:
+                    call(bus, path, ADAPTER, "StartDiscovery")
+                    started.append(path)
+                except GLib.Error:
+                    pass
+        time.sleep(4)
+        return list(paired(objects(bus), mapping))
+    finally:
+        for path in started:
+            try:
+                call(bus, path, ADAPTER, "StopDiscovery")
+            except GLib.Error:
+                pass
+
+
+def nmcli(*args):
+    result = subprocess.run(["nmcli", "--wait", "25", *args], capture_output=True,
+                            text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Ошибка NetworkManager")
+
+
+def pan(phone):
+    address = phone["address"]
+    client = network_manager()
+    for profile in client.get_connections():
+        setting = profile.get_setting_bluetooth()
+        if (setting and setting.get_connection_type() == "panu"
+                and (setting.get_bdaddr() or "").upper() == address):
+            target = profile.get_uuid()
+            break
+    else:
+        target = str(uuid.uuid4())
+        nmcli("connection", "add", "type", "bluetooth", "ifname", "*",
+              "con-name", "Phone Link " + phone["name"], "connection.uuid", target,
+              "bluetooth.bdaddr", address, "bluetooth.type", "panu", "autoconnect", "no",
+              "connection.permissions", "user:" + pwd.getpwuid(os.getuid()).pw_name)
+    nmcli("connection", "up", "uuid", target)
+
+
+def available(target):
+    client = network_manager()
+    profile = client.get_connection_by_uuid(target)
+    if not profile or profile.get_connection_type() != "802-11-wireless" or profile.get_unsaved():
+        raise RuntimeError("Выберите сохранённую сеть во вкладке Bluetooth.")
+    if not client.wireless_get_enabled():
+        raise RuntimeError("Включите Wi-Fi на компьютере.")
+    return any(p.get_uuid() == target for d in client.get_devices()
+               for p in d.get_available_connections())
+
+
+def connect(address):
+    try:
+        phone = next((p for p in phones() if p["address"] == address), None)
+    except GLib.Error as error:
+        raise RuntimeError("Bluetooth недоступен. Проверьте службу BlueZ.") from error
+    if not phone:
+        raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
+    target = phone["profile"]
+    if not target:
+        try:
+            pan(phone)
+        except RuntimeError as error:
+            raise RuntimeError("Разрешите Bluetooth-модем на телефоне. " + str(error)) from error
+    else:
+        if not available(target):
+            if not phone["connected"]:
+                bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+                try:
+                    call(bus, phone["path"], DEVICE, "Connect", 20000)
+                except GLib.Error as error:
+                    raise RuntimeError("Не удалось подключиться по Bluetooth. Проверьте сопряжение "
+                                       "или включите точку доступа вручную. " + error.message) from error
+            for second in range(30):
+                if second in (2, 10, 20):
+                    try:
+                        nmcli("device", "wifi", "rescan")
+                    except RuntimeError:
+                        pass  # NM may rate-limit scans.
+                time.sleep(1)
+                if available(target):
+                    break
+            else:
+                raise RuntimeError("Сеть не появилась. Проверьте автоматизацию или включите модем вручную.")
+        nmcli("connection", "up", "uuid", target)
+    return phone["name"]

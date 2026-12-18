@@ -1,5 +1,7 @@
 #include <QGuiApplication>
 #include <QProcess>
+#include <QPointer>
+#include <QJsonDocument>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -7,25 +9,56 @@
 class NetworkRows : public QObject {
     Q_OBJECT
     Q_PROPERTY(QStringList marked READ marked NOTIFY markedChanged)
+    Q_PROPERTY(QObject* networkList READ networkList NOTIFY listChanged)
+    Q_PROPERTY(QVariantList phones READ phones NOTIFY phonesChanged)
+    QPointer<QQuickItem> view;
+    unsigned generation = 0;
+    QVariantList devices;
     QProcess reader;
     QStringList profiles;
     bool opened = false;
 
-    static void collect(QQuickItem *item, QList<QObject *> &rows) {
+    static void collect(QQuickItem *item, QList<QObject *> &rows, QQuickItem *&list) {
         if (!item->isVisible())
             return;
         // plasma-nm ConnectionItem.qml, not generic list delegates.
         auto meta = item->metaObject();
+        if (item->inherits("QQuickListView") &&
+            meta->indexOfProperty("currentVisibleButtonIndex") >= 0)
+            list = item;
         if (meta->indexOfProperty("predictableWirelessPassword") >= 0 &&
             meta->indexOfProperty("model") >= 0 && meta->indexOfProperty("icon") >= 0) {
             rows.append(item);
             return;
         }
         for (auto child : item->childItems())
-            collect(child, rows);
+            collect(child, rows, list);
     }
 
 public:
+    QObject *networkList() const { return view; }
+    QVariantList phones() const { return devices; }
+    Q_INVOKABLE void connectPhone(const QString &address) {
+        QProcess::startDetached("/usr/bin/alt-phone-link", {"--tether", address});
+    }
+
+    void loadPhones(bool scan = false) {
+        auto proc = new QProcess(this);
+        connect(proc, &QProcess::finished, this, [this, proc, scan, epoch = generation](int code) {
+            proc->deleteLater();
+            if (code || !view || epoch != generation)
+                return;
+            const auto result = QJsonDocument::fromJson(proc->readAllStandardOutput()).toVariant().toList();
+            if (devices != result) {
+                devices = result;
+                emit phonesChanged();
+            }
+            if (!scan && !devices.empty())
+                loadPhones(true);
+        });
+        proc->start("/usr/bin/alt-phone-link", {scan ? "--scan" : "--phones"});
+    }
+
     NetworkRows() {
         connect(&reader, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
             auto out = reader.readAllStandardOutput();
@@ -38,12 +71,22 @@ public:
     QStringList marked() const { return profiles; }
 
     Q_INVOKABLE QList<QObject *> visibleRows() {
+        QQuickItem *list = nullptr;
         QList<QObject *> rows;
         for (auto window : QGuiApplication::allWindows()) {
             auto quick = qobject_cast<QQuickWindow *>(window);
             if (quick && quick->isVisible() && quick->width() >= 180 && quick->height() >= 100 &&
                 quick->type() != Qt::Desktop && quick->contentItem())
-                collect(quick->contentItem(), rows);
+                collect(quick->contentItem(), rows, list);
+        }
+        if (list != view) {
+            ++generation;
+            view = list;
+            devices.clear();
+            emit phonesChanged();
+            emit listChanged();
+            if (view)
+                loadPhones();
         }
         if (!rows.empty() && !opened && reader.state() == QProcess::NotRunning)
             reader.start("/usr/bin/alt-phone-link", {"--hotspots"});
@@ -51,6 +94,8 @@ public:
         return rows;
     }
 signals:
+    void listChanged();
+    void phonesChanged();
     void markedChanged();
 };
 

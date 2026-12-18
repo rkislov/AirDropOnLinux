@@ -1,4 +1,6 @@
 import {phonePattern} from './phones.mjs';
+import Gio from 'gi://Gio';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -12,12 +14,54 @@ export default class PhoneLink extends Extension {
         this._signal = this._menu.connect('open-state-changed', (_, open) => {
             this._stop();
             if (open) {
+                this._attach();
                 this._refresh();
                 this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
                     this._refresh();
                     return GLib.SOURCE_CONTINUE;
                 });
             }
+        });
+    }
+
+    _attach() {
+        if (this._wifi)
+            return;
+        this._wifi = this._panel._network?._wirelessToggle?.menu;
+        if (this._wifi) {
+            this._phones = new PopupMenu.PopupMenuSection();
+            this._wifi.addMenuItem(this._phones, 0);
+            this._wifiSignal = this._wifi.connect('open-state-changed', (_, open) => {
+                this._generation = {};
+                this._phones.removeAll();
+                if (open)
+                    this._load(this._generation, '--phones');
+            });
+        }
+    }
+
+    _load(generation, option) {
+        const process = Gio.Subprocess.new(['/usr/bin/alt-phone-link', option],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        process.communicate_utf8_async(null, null, (proc, result) => {
+            const [, output] = proc.communicate_utf8_finish(result);
+            if (generation !== this._generation || !proc.get_successful())
+                return;
+            if (option === '--scan' && this._last === output)
+                return;
+            this._last = output;
+            const phones = JSON.parse(output);
+            this._phones.removeAll();
+            for (const phone of phones) {
+                const item = new PopupMenu.PopupImageMenuItem(phone.label, rings);
+                item.connect('activate', () => Gio.Subprocess.new(
+                    ['/usr/bin/alt-phone-link', '--tether', phone.address], Gio.SubprocessFlags.NONE));
+                this._phones.addMenuItem(item);
+            }
+            if (phones.length)
+                this._phones.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            if (phones.length && option === '--phones')
+                this._load(generation, '--scan');
         });
     }
 
@@ -54,6 +98,13 @@ export default class PhoneLink extends Extension {
 
     disable() {
         this._stop();
+        this._last = null;
+        this._generation = null;
+        if (this._wifi) {
+            this._wifi.disconnect(this._wifiSignal);
+            this._phones.destroy();
+            this._phones = this._wifi = null;
+        }
         this._menu.disconnect(this._signal);
         this._refresh(true);
         this._menu = this._panel = null;
