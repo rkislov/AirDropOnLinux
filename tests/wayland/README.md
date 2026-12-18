@@ -6,7 +6,7 @@
 
 ```sh
 apt-get update
-apt-get install -y ./dist/alt-phone-link-0.7.1-alt0.1.$(uname -m).rpm \
+apt-get install -y ./dist/alt-phone-link-0.7.2-alt0.1.$(uname -m).rpm \
     xvfb-run xorg-xvfb dbus-tools fonts-ttf-dejavu plasma-workspace \
     plasma-desktop plasma-nm gnome-shell xdotool python3-module-dbusmock
 ```

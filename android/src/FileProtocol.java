@@ -6,12 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
 
-/** PLF2, identical framing in both directions. Sizes may be unknown for content URIs. */
+/** PLF3, identical framing in both directions. Sizes may be unknown for content URIs. */
 final class FileProtocol {
     static final UUID ANDROID = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a1");
     static final UUID DESKTOP = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a2");
     static final long LIMIT = 8L << 30;
-    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4632;
+    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4633;
 
     static final class Entry {
         final String name;
@@ -40,7 +40,7 @@ final class FileProtocol {
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
-    static void send(InputStream in, OutputStream out, List<Entry> files, Source source, Progress progress, InetAddress address)
+    static void send(InputStream in, OutputStream out, List<Entry> files, Source source, Progress progress, InetAddress address, FileLink.Hotspot hotspot)
             throws IOException {
         if (files.isEmpty() || files.size() > COUNT) throw new IOException("Выберите от 1 до 64 файлов");
         DataOutputStream wire = new DataOutputStream(new BufferedOutputStream(out, CHUNK));
@@ -58,7 +58,7 @@ final class FileProtocol {
         wire.flush();
         if (in.read() != 'A') throw new IOException("ПК не подтвердил приём");
         try (FileLink link = new FileLink(in, out)) {
-            link.negotiate(address);
+            link.negotiate(address, hotspot);
             DataInputStream control = new DataInputStream(in);
             byte[] buffer = new byte[FileLink.BLOCK];
             long total = 0;
@@ -128,7 +128,7 @@ final class FileProtocol {
     }
 
     static boolean receive(InputStream in, OutputStream out, Target target, Progress progress,
-                           InetAddress address, File cache, String peer) throws IOException {
+                           InetAddress address, FileLink.Hotspot hotspot, File cache, String peer) throws IOException {
         DataInputStream wire = new DataInputStream(new BufferedInputStream(in, CHUNK));
         if (wire.readInt() != MAGIC) throw new IOException("Неизвестный формат");
         int count = wire.readUnsignedShort();
@@ -155,7 +155,7 @@ final class FileProtocol {
             if (f.getName().endsWith(".part") && f.lastModified() < System.currentTimeMillis() - 604800000L)
                 f.delete();
         try (FileLink link = new FileLink(wire, out)) {
-            link.negotiate(address);
+            link.negotiate(address, hotspot);
             DataOutputStream control = new DataOutputStream(out);
             byte[] buffer = new byte[FileLink.BLOCK];
             long total = 0;

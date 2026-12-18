@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.7.1
+Version: 0.7.2
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT
@@ -70,6 +70,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.2-alt0.1
+- Automatically join an Android local-only hotspot for offline file transfers.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.1-alt0.1
 - Add encrypted Wi-Fi file acceleration, Bluetooth fallback, resume, speed and ETA.
 

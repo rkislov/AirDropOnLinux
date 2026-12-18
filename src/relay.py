@@ -404,15 +404,22 @@ def parse_offer(data):
     return str(ip), port, key, ssid, password.decode('ascii')
 
 
+def idle_wifi():
+    from network import network_manager, NM
+    manager = network_manager()
+    if not manager.wireless_get_enabled():
+        return None
+    return next((d for d in manager.get_devices()
+                 if d.get_device_type() == NM.DeviceType.WIFI
+                 and d.get_state() == NM.DeviceState.DISCONNECTED
+                 and d.get_managed()), None)
+
+
 @contextlib.contextmanager
 def local_wifi(ssid, password, dead):
     """Use only an idle Wi-Fi adapter and a volatile NetworkManager profile."""
     from gi.repository import Gio, GLib
-    from network import network_manager, NM
-    manager = network_manager()
-    device = next((d for d in manager.get_devices()
-                   if d.get_device_type() == NM.DeviceType.WIFI
-                   and d.get_state() == NM.DeviceState.DISCONNECTED), None)
+    device = idle_wifi()
     if not device or dead.is_set():
         raise OSError()
     v = GLib.Variant

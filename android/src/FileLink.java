@@ -18,34 +18,88 @@ final class FileLink implements Closeable {
         out = new DataOutputStream(output);
     }
 
-    void negotiate(InetAddress local) throws IOException {
-        if (local instanceof Inet4Address) {
-            try (ServerSocket server = new ServerSocket(0, 1, local)) {
-                byte[] key = new byte[32];
-                new SecureRandom().nextBytes(key);
-                server.setSoTimeout(3500);
-                out.writeByte('W');
-                out.write(local.getAddress());
-                out.writeShort(server.getLocalPort());
-                out.write(key);
-                out.flush();
-                Socket socket = server.accept();
-                try {
-                    socket.setSoTimeout(2500);
-                    socket.setTcpNoDelay(true);
-                    Wire candidate = new Wire(socket, socket.getInputStream(), socket.getOutputStream(), key);
-                    if (!Arrays.equals(candidate.read(), new byte[]{'P','L','F','2','!'}))
-                        throw new IOException("Wrong peer");
-                    socket.setSoTimeout(7000);
-                    watchdog = new Timer(true);
-                    wifi = candidate;
-                } finally {
-                    if (wifi == null) socket.close();
-                }
-            } catch (IOException | SecurityException unavailable) { close(); }
+    interface Hotspot {
+        Lease start() throws IOException;
+    }
+
+    static final class Lease implements Closeable {
+        final InetAddress ip;
+        final String ssid, password;
+        private final Runnable release;
+
+        Lease(InetAddress ip, String ssid, String password, Runnable release) {
+            this.ip = ip;
+            this.ssid = ssid;
+            this.password = password;
+            this.release = release;
         }
-        out.writeByte(wifi == null ? 'B' : 'W');
+
+        public void close() { release.run(); }
+    }
+
+    private Lease lease;
+
+    private void signal(int code) throws IOException {
+        out.writeByte(code);
         out.flush();
+    }
+
+    private void offer(InetAddress local, boolean temporary) throws IOException {
+        try (ServerSocket server = new ServerSocket(0, 1, local)) {
+            byte[] key = new byte[32];
+            new SecureRandom().nextBytes(key);
+            server.setSoTimeout(3500);
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            DataOutputStream packet = new DataOutputStream(data);
+            packet.write(local.getAddress());
+            packet.writeShort(server.getLocalPort());
+            packet.write(key);
+            if (temporary) {
+                packet.writeUTF(lease.ssid);
+                packet.writeUTF(lease.password);
+                out.writeByte('H');
+                out.writeShort(data.size());
+            } else out.writeByte('W');
+            data.writeTo(out);
+            out.flush();
+            // The desktop may need several seconds for DHCP. Its TCP connection
+            // queues on the listening socket before it signals readiness via BT.
+            if (temporary && in.readUnsignedByte() != 'C') return;
+            Socket socket = server.accept();
+            try {
+                socket.setSoTimeout(2500);
+                socket.setTcpNoDelay(true);
+                Wire candidate = new Wire(socket, socket.getInputStream(), socket.getOutputStream(), key);
+                if (!Arrays.equals(candidate.read(), new byte[]{'P','L','F','3','!'}))
+                    throw new IOException("Wrong peer");
+                socket.setSoTimeout(7000);
+                watchdog = new Timer(true);
+                wifi = candidate;
+            } finally {
+                if (wifi == null) socket.close();
+            }
+        }
+    }
+
+    void negotiate(InetAddress local, Hotspot hotspot) throws IOException {
+        if (local instanceof Inet4Address) {
+            try { offer(local, false); }
+            catch (IOException | SecurityException unavailable) { close(); }
+        }
+        if (!fast() && hotspot != null) {
+            signal('T');
+            if (in.readUnsignedByte() == 'Y') {
+                try {
+                    lease = hotspot.start();
+                    if (lease != null) offer(lease.ip, true);
+                } catch (IOException | RuntimeException unavailable) {
+                    // Android may refuse a local hotspot or the interface may disappear.
+                } finally {
+                    if (!fast()) close();
+                }
+            }
+        }
+        signal(fast() ? 'W' : 'B');
     }
 
     boolean fast() { return wifi != null; }
@@ -54,6 +108,10 @@ final class FileLink implements Closeable {
         if (watchdog != null) watchdog.cancel();
         if (wifi != null) try { wifi.close(); } catch (IOException ignored) {}
         wifi = null;
+        if (lease != null) {
+            try { lease.close(); } catch (RuntimeException ignored) {}
+            lease = null;
+        }
     }
 
     void send(byte[] data, int length) throws IOException {

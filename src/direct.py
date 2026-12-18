@@ -1,4 +1,4 @@
-"""PLF2 file exchange over one authenticated RFCOMM connection per batch."""
+"""PLF3 file exchange over one authenticated RFCOMM connection per batch."""
 import hashlib
 import os
 from pathlib import Path
@@ -9,7 +9,8 @@ import json
 import socket
 import subprocess
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
+from threading import Event
 import unicodedata
 
 ANDROID = 'fb1270be-9003-4814-abe1-b11d209570a1'
@@ -31,39 +32,76 @@ def read(sock, count):
     return bytes(data)
 
 
+def idle_adapter():
+    try:
+        from relay import idle_wifi
+        return idle_wifi() is not None
+    except Exception:
+        # NetworkManager and the radio are optional for file transfers.
+        return False
+
+
 class FileLink:
     def __init__(self, sock):
         self.sock = sock
         self.wifi = None
+        self.resources = ExitStack()
 
     def close(self):
-        if self.wifi:
-            self.wifi.sock.close()
-            self.wifi = None
+        self.wifi = None
+        self.resources.close()
+
+    def attach(self, tcp, key):
+        from relay import Channel
+        self.resources.callback(tcp.close)
+        tcp.settimeout(7)
+        tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.wifi = Channel(tcp, key)
+        self.wifi.write_packet(b'PLF3!')
+
+    def temporary(self):
+        if not idle_adapter():
+            self.sock.sendall(b'N')
+            return read(self.sock, 1)
+        self.sock.sendall(b'Y')
+        code = read(self.sock, 1)
+        if code != b'H':
+            return code
+        length, = struct.unpack('!H', read(self.sock, 2))
+        if length > 137:
+            raise ValueError('Некорректные параметры временной сети.')
+        offer = read(self.sock, length)
+        try:
+            from relay import local_wifi, parse_offer, wifi_socket
+            address, port, key, ssid, password = parse_offer(offer)
+            if port < 1024 or not password.isprintable():
+                raise ValueError()
+            iface = self.resources.enter_context(local_wifi(ssid, password, Event()))
+            self.attach(wifi_socket(iface, address, port), key)
+        except Exception:
+            # Includes libnm errors. Never expose the offer or password in diagnostics.
+            self.close()
+        self.sock.sendall(b'C' if self.wifi else b'N')
+        return read(self.sock, 1)
 
     def negotiate(self):
-        kind = read(self.sock, 1)
-        if kind == b'B':
-            return
-        if kind != b'W':
-            raise ValueError('Неизвестный канал.')
-        address = str(ipaddress.IPv4Address(read(self.sock, 4)))
-        port, = struct.unpack('!H', read(self.sock, 2))
-        key = read(self.sock, 32)
-        try:
-            if port >= 1024 and on_link(address):
-                from relay import Channel
-                tcp = socket.create_connection((address, port), timeout=2)
-                self.wifi = Channel(tcp, key)
-                tcp.settimeout(7)
-                tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                self.wifi.write_packet(b'PLF2!')
-        except (OSError, ValueError, subprocess.SubprocessError):
+        code = read(self.sock, 1)
+        if code == b'W':
+            address = str(ipaddress.IPv4Address(read(self.sock, 4)))
+            port, = struct.unpack('!H', read(self.sock, 2))
+            key = read(self.sock, 32)
+            try:
+                if port >= 1024 and on_link(address):
+                    self.attach(socket.create_connection((address, port), timeout=2), key)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self.close()
+            code = read(self.sock, 1)
+        if code == b'T':
             self.close()
-        result = read(self.sock, 1)
-        if result == b'B':
+            code = self.temporary()
+        if code == b'B':
             self.close()
-        elif result != b'W' or not self.wifi:
+        elif code != b'W' or not self.wifi:
             raise ConnectionError('Ошибка согласования Wi-Fi.')
 
     def send(self, data):
@@ -132,7 +170,7 @@ def filename(name):
 def offer(sock, paths):
     if not 1 <= len(paths) <= COUNT:
         raise ValueError('Выберите от 1 до 64 файлов.')
-    header = bytearray(b'PLF2' + struct.pack('!H', len(paths)))
+    header = bytearray(b'PLF3' + struct.pack('!H', len(paths)))
     entries = []
     total = 0
     for path in map(Path, paths):
@@ -188,7 +226,7 @@ def send(sock, paths, progress=lambda *_: None):
 
 
 def manifest(sock):
-    if read(sock, 4) != b'PLF2':
+    if read(sock, 4) != b'PLF3':
         raise ValueError('Неизвестный формат передачи.')
     count, = struct.unpack('!H', read(sock, 2))
     if not 1 <= count <= COUNT:
@@ -295,7 +333,7 @@ def send_phone(address, paths, progress):
     try:
         port = service_port(address, ANDROID)
     except (OSError, RuntimeError) as error:
-        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.1 на Android.') from error
+        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.2 на Android.') from error
     with secure_socket() as sock:
         sock.connect((address, port))
         return send(sock, paths, progress)

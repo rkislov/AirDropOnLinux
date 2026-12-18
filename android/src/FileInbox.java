@@ -22,6 +22,7 @@ final class FileInbox extends Thread implements Closeable {
     private volatile boolean stopped;
     private volatile long last;
     private volatile CompletableFuture<Boolean> answer;
+    private volatile CompletableFuture<Void> ready;
     private volatile String token, description;
 
     FileInbox(Context context) {
@@ -49,7 +50,15 @@ final class FileInbox extends Thread implements Closeable {
                 .setPositiveButton("Принять", (d, w) -> result.complete(true))
                 .setNegativeButton("Отклонить", (d, w) -> result.complete(false))
                 .setOnCancelListener(d -> result.complete(false)).show();
-        result.whenComplete((v, e) -> activity.runOnUiThread(activity::finish));
+        CompletableFuture<Void> connected = inbox.ready;
+        result.whenComplete((accepted, error) -> activity.runOnUiThread(() -> {
+            if (!Boolean.TRUE.equals(accepted)) { activity.finish(); return; }
+            android.widget.TextView message = new android.widget.TextView(activity);
+            message.setGravity(android.view.Gravity.CENTER);
+            message.setText("Подключаемся к ПК…\nПодготовка Wi-Fi может занять до минуты.");
+            activity.setContentView(message);
+            connected.whenComplete((v, e) -> activity.runOnUiThread(activity::finish));
+        }));
     }
 
     private class Downloads implements FileProtocol.Target {
@@ -64,6 +73,7 @@ final class FileInbox extends Thread implements Closeable {
                         : android.text.format.Formatter.formatFileSize(context, file.size)).append('\n');
             description = details.toString();
             token = UUID.randomUUID().toString();
+            ready = new CompletableFuture<>();
             answer = new CompletableFuture<>();
             active = FileInbox.this;
             Intent open = new Intent(context, Consent.class).putExtra("token", token);
@@ -141,18 +151,23 @@ final class FileInbox extends Thread implements Closeable {
                         FileSpeed meter = new FileSpeed();
                         if (FileProtocol.receive(socket.getInputStream(), socket.getOutputStream(), target,
                                 (f, n, wifi) -> {
+                                    ready.complete(null);
                                     last = SystemClock.elapsedRealtime();
                                     String line = meter.update(f, n, wifi);
                                     if (line != null) notices.notify(72, notice(f.name, line)
                                             .setStyle(new Notification.BigTextStyle().bigText(line))
                                             .setOnlyAlertOnce(true).setOngoing(true).build());
-                                }, FileSpeed.address(context), new File(context.getCacheDir(), "files-plf2"),
+                                }, FileSpeed.address(context), FileHotspot.available(context), new File(context.getCacheDir(), "files-plf2"),
                                 peer.getAddress()))
                             notices.notify(71, notice("Файлы получены", "Download/Phone Link").build());
                     } catch (IOException | RuntimeException e) {
                         if (target.accepted && !stopped) notices.notify(71, notice("Передача прервана",
                                 "Для докачки отправьте тот же файл повторно").build());
-                    } finally { notices.cancel(72); current = null; }
+                    } finally {
+                        if (ready != null) ready.complete(null);
+                        notices.cancel(72);
+                        current = null;
+                    }
                 }
             } catch (IOException | RuntimeException e) {
                 try { Thread.sleep(5000); } catch (InterruptedException ignored) {}
@@ -162,6 +177,6 @@ final class FileInbox extends Thread implements Closeable {
 
     void checkTimeout() {
         BluetoothSocket socket = current;
-        if (socket != null && SystemClock.elapsedRealtime() - last > 120000) close(socket);
+        if (socket != null && SystemClock.elapsedRealtime() - last > 190000) close(socket);
     }
 }

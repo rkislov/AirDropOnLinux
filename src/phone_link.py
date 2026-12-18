@@ -312,13 +312,13 @@ class PhoneLink(Gtk.Application):
         self.update_airdrop_controls()
 
         android = self.page(tabs, "Android")
-        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.1 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. На общей сети Wi-Fi передача ускорится автоматически. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
+        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.2 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Без общей сети телефон может создать временную сеть Wi-Fi. Оставьте Wi-Fi ПК включённым и свободным. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
         android.pack_start(button("Отправить файлы на Android…", lambda _: self.choose_android(self.choose_files())), False, False, 0)
         self.file_status = label()
         android.pack_start(self.file_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.7.1 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.7.2 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))

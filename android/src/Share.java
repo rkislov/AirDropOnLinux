@@ -110,7 +110,7 @@ public final class Share extends Activity {
         last = SystemClock.elapsedRealtime();
         timer.postDelayed(new Runnable() {
             public void run() {
-                if (SystemClock.elapsedRealtime() - last > 120000) disconnect();
+                if (SystemClock.elapsedRealtime() - last > 190000) disconnect();
                 else timer.postDelayed(this, 5000);
             }
         }, 5000);
@@ -129,7 +129,7 @@ public final class Share extends Activity {
                                 last = SystemClock.elapsedRealtime();
                                 String line = meter.update(file, done, wifi);
                                 if (line != null) runOnUiThread(() -> status.setText(file.name + "\n" + line));
-                            }, FileSpeed.address(this));
+                            }, FileSpeed.address(this), FileHotspot.available(this));
                     result("Сохранено на ПК · " + files.size());
                 }
             } catch (IOException | RuntimeException e) { result("Ошибка отправки · " + e.getMessage()); }

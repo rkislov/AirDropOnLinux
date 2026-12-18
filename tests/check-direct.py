@@ -1,4 +1,4 @@
-"""Cross-language PLF2 loopback. Run with PYTHONPATH=src and JDK 17+."""
+"""Cross-language PLF3 loopback. Run with PYTHONPATH=src and JDK 17+."""
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +30,7 @@ def peer(mode):
 
 
 def header(name, size):
-    return b'PLF2' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
+    return b'PLF3' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -150,4 +150,45 @@ with tempfile.TemporaryDirectory() as tmp:
     with peer('receive') as link:
         direct.send(link, [blocked], record)
     assert not any(e[3] for e in events) and (phone / blocked.name).read_bytes() == data
-    print('PLF2 Java ↔ Python OK')
+    # Substitute only the physical AP, NIC and route. The two encrypted socket
+    # endpoints, Bluetooth negotiation and cleanup run the production code.
+    import relay
+    original_parse = relay.parse_offer
+    def parse_loopback(packet):
+        assert packet[:4] == socket.inet_aton('127.0.0.1')
+        return original_parse(socket.inet_aton('192.168.43.1') + packet[4:])
+
+    @contextmanager
+    def join(ssid, password, dead):
+        assert ssid == b'PL-test' and password == 'temp-pass'
+        state.append('joined')
+        try:
+            yield 'test0'
+        finally:
+            state.append('released')
+
+    def connect(iface, ip, port):
+        assert iface == 'test0' and ip == '192.168.43.1'
+        if mode == 'hotspot-failed':
+            raise OSError('DHCP failed')
+        return socket.create_connection(('127.0.0.1', port), 2)
+
+    for mode in ('hotspot', 'send-hotspot', 'hotspot-busy', 'hotspot-denied', 'hotspot-failed',
+                 'hotspot-retry'):
+        state = []
+        events.clear()
+        source = root / mode
+        source.write_bytes(data)
+        with patch.object(direct, 'idle_adapter', return_value=mode != 'hotspot-busy'), \
+                patch.object(relay, 'parse_offer', parse_loopback), \
+                patch.object(relay, 'local_wifi', join), patch.object(relay, 'wifi_socket', connect), \
+                peer(mode) as link:
+            if mode.startswith('send'):
+                result = direct.receive(link, root, lambda _: True, record)[0]
+            else:
+                direct.send(link, [source], record)
+                result = phone / mode
+        assert result.read_bytes() == data
+        assert state == ([] if mode in ('hotspot-denied', 'hotspot-busy') else ['joined', 'released'])
+        assert events[0][3] == (mode in ('hotspot', 'send-hotspot', 'hotspot-retry'))
+    print('PLF3 Java ↔ Python OK')

@@ -1,6 +1,5 @@
 package ru.altlinux.phonewake;
 
-import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.*;
 import android.content.Intent;
@@ -8,11 +7,31 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.*;
 import android.widget.*;
-import java.util.ArrayList;
 
 public class Setup extends Activity {
     private LinearLayout panel;
-    private boolean requestingWifi;
+    private boolean requested;
+
+    private String[] missingPermissions() {
+        return PermissionPlan.missing(Build.VERSION.SDK_INT,
+                permission -> checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED);
+    }
+
+    private void ask(String[] permissions) {
+        requested = true;
+        Boot.settings(this).edit().putBoolean("askedFileWifi72", true).apply();
+        requestPermissions(permissions, 1);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 1) {
+            requested = false;
+            if (Boot.permitted(this) && Boot.selected(this) != null) Boot.restore(this);
+            render();
+        }
+    }
+
     private TextView text(String value, int size) {
         TextView t = new TextView(this);
         t.setText(value);
@@ -45,10 +64,15 @@ public class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (requestingWifi) {
-            requestingWifi = false;
-            return;
+        render();
+        if (!requested && !Boot.settings(this).getBoolean("askedFileWifi72", false)) {
+            String[] missing = missingPermissions();
+            if (missing.length > 0) ask(missing);
+            else Boot.settings(this).edit().putBoolean("askedFileWifi72", true).apply();
         }
+    }
+
+    private void render() {
         panel.removeAllViews();
         text("Phone Link · Файлы и модем", 26);
         text("Выберите один сопряжённый ПК. Приём команд по Bluetooth возобновится после перезагрузки, в том числе до ввода PIN. Возможен расход мобильного трафика.", 16);
@@ -61,15 +85,29 @@ public class Setup extends Activity {
             stopService(service);
             recreate();
         });
-        ArrayList<String> missing = new ArrayList<>();
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
-            missing.add(Manifest.permission.BLUETOOTH_CONNECT);
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            missing.add(Manifest.permission.POST_NOTIFICATIONS);
-        if (!missing.isEmpty()) {
-            button("Разрешить Bluetooth и уведомления", () -> requestPermissions(missing.toArray(new String[0]), 1));
-            return;
+        String[] missing = missingPermissions();
+        boolean canHost = checkSelfPermission(FileHotspot.permission()) == PackageManager.PERMISSION_GRANTED;
+        if (missing.length > 0) {
+            if (!Boot.permitted(this))
+                text("Для связи с ПК нужны Bluetooth и уведомления о входящих запросах.", 16);
+            if (!canHost)
+                text((Build.VERSION.SDK_INT >= 33 ? "Для временной сети нужен доступ к устройствам поблизости."
+                    : "Android 12 требует доступ к точному местоположению для временной сети Wi-Fi.")
+                    + " Без него доступны Bluetooth и общая сеть Wi-Fi.", 15);
+            button("Запросить недостающие разрешения", () -> ask(missing));
+            button("Настройки разрешений Android", () -> startActivity(new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName()))));
+            if (!Boot.permitted(this)) return;
         }
+        CheckBox fileWifi = new CheckBox(this);
+        fileWifi.setText("Автоматически создавать временную сеть Wi-Fi для файлов без роутера");
+        fileWifi.setChecked(canHost && Boot.settings(this).getBoolean("fileWifi", true));
+        fileWifi.setEnabled(canHost);
+        fileWifi.setOnCheckedChangeListener((box, on) ->
+                Boot.settings(this).edit().putBoolean("fileWifi", on).apply());
+        panel.addView(fileWifi);
+        text("Временная сеть может отключить Wi-Fi телефона. Она закроется после передачи.", 15);
         text("Для файлов выберите ПК ниже. Разрешать мобильный интернет не нужно. Подтвердите приём в уведомлении.", 15);
         if (saved != null) button("Отправить файлы на ПК…", () -> startActivity(new Intent(this, Share.class)));
         text("Android может запретить автоматическую раздачу. В этом случае нажмите уведомление, чтобы открыть настройки модема.", 15);
@@ -93,7 +131,8 @@ public class Setup extends Activity {
         text("Этот ПК сможет видеть заряд и уровень сотового сигнала в меню сети. После обрыва он может автоматически восстановить подключение.", 15);
         CheckBox wifi = new CheckBox(this);
         wifi.setText("Ускорять через локальную точку Wi-Fi (может отключить Wi-Fi телефона)");
-        wifi.setChecked(Boot.settings(this).getBoolean("wifi", false));
+        wifi.setEnabled(canHost);
+        wifi.setChecked(canHost && Boot.settings(this).getBoolean("wifi", false));
         panel.addView(wifi);
         text("Для сохранения разрешений нажмите кнопку нужного ПК ниже.", 15);
         text("Выберите доверенный ПК", 19);
@@ -101,15 +140,6 @@ public class Setup extends Activity {
             String address = device.getAddress();
             button("Разрешить с автозапуском · " + device.getName() + "\n" + address, () -> {
                 boolean boost = internet.isChecked() && wifi.isChecked();
-                String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
-                    : Manifest.permission.ACCESS_FINE_LOCATION;
-                if (boost && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                    requestingWifi = true;
-                    requestPermissions(Build.VERSION.SDK_INT >= 33 ? new String[]{permission}
-                        : new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, permission}, 2);
-                    status.setText("После выдачи разрешения повторите выбор ПК.");
-                    return;
-                }
                 stopService(service);
                 Boot.settings(this).edit().putString("peer", address)
                     .putString("internet", internet.isChecked() ? address : null).putBoolean("wifi", boost).apply();
