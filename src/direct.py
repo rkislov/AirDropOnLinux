@@ -1,4 +1,4 @@
-"""PLF3 file exchange over one authenticated RFCOMM connection per batch."""
+"""PLF4 file exchange over one authenticated RFCOMM connection per batch."""
 import hashlib
 import os
 from pathlib import Path
@@ -44,12 +44,18 @@ def idle_adapter():
 class FileLink:
     def __init__(self, sock):
         self.sock = sock
+        self.is_direct = False
         self.wifi = None
         self.resources = ExitStack()
 
     def close(self):
+        self.is_direct = False
         self.wifi = None
         self.resources.close()
+
+    @property
+    def transport(self):
+        return 'direct' if self.is_direct else bool(self.wifi)
 
     def attach(self, tcp, key):
         from relay import Channel
@@ -57,7 +63,58 @@ class FileLink:
         tcp.settimeout(7)
         tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.wifi = Channel(tcp, key)
-        self.wifi.write_packet(b'PLF3!')
+        self.wifi.write_packet(b'PLF4!')
+
+    def p2p(self):
+        import p2p
+        try:
+            session = p2p.Session()
+            self.resources.callback(session.close)
+            mac = session.start()
+        except Exception:
+            mac = None
+        if not mac:
+            self.close()
+            self.sock.sendall(b'N')
+            return read(self.sock, 1)
+        self.sock.sendall(b'Y' + mac.encode('ascii'))
+        code = read(self.sock, 1)
+        if code != b'P':
+            self.close()
+            return code
+        raw = read(self.sock, read(self.sock, 1)[0])
+        try:
+            selected = session.select(raw.decode('utf-8'))
+        except Exception:
+            selected = False
+        if not selected:
+            self.close()
+            self.sock.sendall(b'N')
+            return read(self.sock, 1)
+        self.sock.sendall(b'Y')
+        try:
+            iface = session.activate()
+        except Exception:
+            iface = None
+        code = read(self.sock, 1)
+        if code != b'H':
+            self.close()
+            return code
+        length, = struct.unpack('!H', read(self.sock, 2))
+        if length != 38:
+            raise ValueError('Некорректный адрес Wi-Fi Direct.')
+        offer = read(self.sock, length)
+        try:
+            from relay import wifi_socket
+            address, port, key = p2p.endpoint(offer)
+            if not iface:
+                raise OSError()
+            self.attach(wifi_socket(iface, address, port), key)
+            self.is_direct = True
+        except Exception:
+            self.close()
+        self.sock.sendall(b'C' if self.wifi else b'N')
+        return read(self.sock, 1)
 
     def temporary(self):
         if not idle_adapter():
@@ -96,6 +153,9 @@ class FileLink:
             except (OSError, ValueError, subprocess.SubprocessError):
                 self.close()
             code = read(self.sock, 1)
+        if code == b'D':
+            self.close()
+            code = self.p2p()
         if code == b'T':
             self.close()
             code = self.temporary()
@@ -170,7 +230,7 @@ def filename(name):
 def offer(sock, paths):
     if not 1 <= len(paths) <= COUNT:
         raise ValueError('Выберите от 1 до 64 файлов.')
-    header = bytearray(b'PLF3' + struct.pack('!H', len(paths)))
+    header = bytearray(b'PLF4' + struct.pack('!H', len(paths)))
     entries = []
     total = 0
     for path in map(Path, paths):
@@ -210,7 +270,7 @@ def send(sock, paths, progress=lambda *_: None):
                     sock.sendall(b'Z')
                 else:
                     sock.sendall(b'R')
-                progress(path.name, sent, info.st_size, bool(link.wifi))
+                progress(path.name, sent, info.st_size, link.transport)
                 while sent < info.st_size:
                     data = src.read(min(BLOCK if link.wifi else CHUNK, info.st_size - sent))
                     if not data:
@@ -218,7 +278,7 @@ def send(sock, paths, progress=lambda *_: None):
                     link.send(data)
                     digest.update(data)
                     sent += len(data)
-                    progress(path.name, sent, info.st_size, bool(link.wifi))
+                    progress(path.name, sent, info.st_size, link.transport)
             sock.sendall(bytes(4) + digest.digest())
             if read(sock, 1) != b'K':
                 raise RuntimeError('Получатель не подтвердил сохранение.')
@@ -226,7 +286,7 @@ def send(sock, paths, progress=lambda *_: None):
 
 
 def manifest(sock):
-    if read(sock, 4) != b'PLF3':
+    if read(sock, 4) != b'PLF4':
         raise ValueError('Неизвестный формат передачи.')
     count, = struct.unpack('!H', read(sock, 2))
     if not 1 <= count <= COUNT:
@@ -304,7 +364,7 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
                 elif resume != b'R':
                     raise ValueError('Ошибка согласования докачки.')
                 total += done
-                progress(name, done, size, bool(link.wifi))
+                progress(name, done, size, link.transport)
                 while True:
                     n, = struct.unpack('!I', read(sock, 4))
                     if not n:
@@ -316,7 +376,7 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
                     data = link.receive(n)
                     dest.write(data)
                     digest.update(data)
-                    progress(name, done, size, bool(link.wifi))
+                    progress(name, done, size, link.transport)
                 if (size >= 0 and done != size) or read(sock, 32) != digest.digest():
                     dest.truncate(0)
                     raise ValueError('Ошибка проверки размера или SHA-256.')
@@ -333,7 +393,7 @@ def send_phone(address, paths, progress):
     try:
         port = service_port(address, ANDROID)
     except (OSError, RuntimeError) as error:
-        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.2 на Android.') from error
+        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.3 на Android.') from error
     with secure_socket() as sock:
         sock.connect((address, port))
         return send(sock, paths, progress)

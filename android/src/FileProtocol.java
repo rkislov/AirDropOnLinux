@@ -6,12 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
 
-/** PLF3, identical framing in both directions. Sizes may be unknown for content URIs. */
+/** PLF4, identical framing in both directions. Sizes may be unknown for content URIs. */
 final class FileProtocol {
     static final UUID ANDROID = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a1");
     static final UUID DESKTOP = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a2");
     static final long LIMIT = 8L << 30;
-    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4633;
+    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4634;
 
     static final class Entry {
         final String name;
@@ -33,7 +33,7 @@ final class FileProtocol {
         void publish() throws IOException;
         void abort();
     }
-    interface Progress { void update(Entry file, long bytes, boolean wifi); }
+    interface Progress { void update(Entry file, long bytes, String transport); }
 
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
@@ -83,7 +83,7 @@ final class FileProtocol {
                     } else out.write('R');
                     out.flush();
                     total += done;
-                    progress.update(file, done, link.fast());
+                    progress.update(file, done, link.transport());
                     while (true) {
                         // Content providers often return short reads. Batch them so the
                         // Bluetooth acknowledgement does not throttle the Wi-Fi path.
@@ -102,7 +102,7 @@ final class FileProtocol {
                             throw new IOException("Превышен размер файла");
                         link.send(buffer, n);
                         hash.update(buffer, 0, n);
-                        progress.update(file, done, link.fast());
+                        progress.update(file, done, link.transport());
                     }
                 } finally { if (input != null) input.close(); }
                 if (file.size >= 0 && done != file.size) throw new IOException("Файл изменился");
@@ -182,7 +182,7 @@ final class FileProtocol {
                 if (resume == 'Z') { done = 0; hash.reset(); }
                 else if (resume != 'R') throw new IOException("Ошибка согласования докачки");
                 total += done;
-                progress.update(file, done, link.fast());
+                progress.update(file, done, link.transport());
                 try (OutputStream dest = new FileOutputStream(part, done != 0)) {
                     while (true) {
                         int n = wire.readInt();
@@ -194,7 +194,7 @@ final class FileProtocol {
                         link.receive(buffer, n);
                         hash.update(buffer, 0, n);
                         dest.write(buffer, 0, n);
-                        progress.update(file, done, link.fast());
+                        progress.update(file, done, link.transport());
                     }
                 }
                 byte[] expected = new byte[32];

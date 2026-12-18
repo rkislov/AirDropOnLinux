@@ -3,6 +3,9 @@ package ru.altlinux.phonewake;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.wifi.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.*;
 import java.io.IOException;
 import java.net.*;
@@ -14,6 +17,11 @@ final class FileHotspot implements FileLink.Hotspot {
     private final Context context;
 
     private FileHotspot(Context context) { this.context = context; }
+
+    @Override public FileLink.Direct direct() {
+        return context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+                ? new FileP2p(context) : null;
+    }
 
     static String permission() {
         return PermissionPlan.hotspot(Build.VERSION.SDK_INT);
@@ -34,6 +42,11 @@ final class FileHotspot implements FileLink.Hotspot {
     }
 
     @Override public FileLink.Lease start() throws IOException {
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null;
+        }
         Set<InetAddress> before = addresses();
         CompletableFuture<WifiManager.LocalOnlyHotspotReservation> pending = new CompletableFuture<>();
         WifiManager manager = context.getSystemService(WifiManager.class);

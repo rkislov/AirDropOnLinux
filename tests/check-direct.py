@@ -1,4 +1,4 @@
-"""Cross-language PLF3 loopback. Run with PYTHONPATH=src and JDK 17+."""
+"""Cross-language PLF4 loopback. Run with PYTHONPATH=src and JDK 17+."""
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +30,7 @@ def peer(mode):
 
 
 def header(name, size):
-    return b'PLF3' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
+    return b'PLF4' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -189,6 +189,42 @@ with tempfile.TemporaryDirectory() as tmp:
                 direct.send(link, [source], record)
                 result = phone / mode
         assert result.read_bytes() == data
-        assert state == ([] if mode in ('hotspot-denied', 'hotspot-busy') else ['joined', 'released'])
-        assert events[0][3] == (mode in ('hotspot', 'send-hotspot', 'hotspot-retry'))
-    print('PLF3 Java ↔ Python OK')
+        assert state == ([] if mode in ('hotspot-denied', 'hotspot-busy', 'hotspot-retry') else ['joined', 'released'])
+        assert events[0][3] == (mode in ('hotspot', 'send-hotspot'))
+    import p2p
+    original_endpoint = p2p.endpoint
+    def endpoint(packet):
+        return original_endpoint(socket.inet_aton('192.168.43.1') + packet[4:])
+
+    class P2P:
+        def start(self):
+            return None if mode == 'p2p-busy' else '02:12:34:56:78:90'
+
+        def select(self, name):
+            assert name == 'Телефон'
+            return mode != 'p2p-ambiguous'
+
+        def activate(self):
+            if mode == 'p2p-failed':
+                raise OSError()
+            return 'test0'
+
+        def close(self):
+            state.append('released')
+
+    for mode in ('p2p', 'send-p2p', 'p2p-failed', 'p2p-busy', 'p2p-ambiguous'):
+        state = []
+        events.clear()
+        source = root / mode
+        source.write_bytes(data)
+        with patch.object(p2p, 'Session', P2P), patch.object(p2p, 'endpoint', endpoint), \
+                patch.object(direct, 'idle_adapter', return_value=False), \
+                patch.object(relay, 'wifi_socket', connect), peer(mode) as link:
+            if mode.startswith('send'):
+                result = direct.receive(link, root, lambda _: True, record)[0]
+            else:
+                direct.send(link, [source], record)
+                result = phone / mode
+        assert result.read_bytes() == data and state == ['released']
+        assert events[0][3] == ('direct' if mode in ('p2p', 'send-p2p') else False)
+    print('PLF4 Java ↔ Python OK')

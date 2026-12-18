@@ -23,6 +23,25 @@ public final class FileHarness {
                             () -> lifecycle.add("close"));
                 };
             }
+            if (args[0].contains("p2p")) {
+                local = null;
+                hotspot = new FileLink.Hotspot() {
+                    public FileLink.Lease start() { throw new AssertionError("Unexpected fallback AP"); }
+                    public FileLink.Direct direct() {
+                        return new FileLink.Direct() {
+                            public String discover(String pc) {
+                                if (!"02:12:34:56:78:90".equals(pc)) throw new AssertionError(pc);
+                                return "Телефон";
+                            }
+                            public InetAddress connect() throws IOException {
+                                lifecycle.add("start");
+                                return InetAddress.getByName("127.0.0.1");
+                            }
+                            public void close() { lifecycle.add("close"); }
+                        };
+                    }
+                };
+            }
             if (args[0].startsWith("send")) {
                 List<FileProtocol.Entry> files = Arrays.asList(
                     new FileProtocol.Entry("отчёт 1.bin", -1), new FileProtocol.Entry("empty", 0));
@@ -52,9 +71,13 @@ public final class FileHarness {
                     if (!"invalid".equals(args[0])) throw e;
                 }
             }
-            if (hotspot != null) {
-                List<String> expected = args[0].contains("busy") ? Collections.emptyList()
+            if (hotspot != null && !args[0].contains("p2p")) {
+                List<String> expected = args[0].contains("busy") || args[0].contains("retry") ? Collections.emptyList()
                         : args[0].contains("denied") ? Arrays.asList("start") : Arrays.asList("start", "close");
+                if (!expected.equals(lifecycle)) throw new AssertionError(lifecycle);
+            } else if (args[0].contains("p2p")) {
+                List<String> expected = args[0].contains("busy") || args[0].contains("ambiguous")
+                        ? Arrays.asList("close") : Arrays.asList("start", "close");
                 if (!expected.equals(lifecycle)) throw new AssertionError(lifecycle);
             }
         }

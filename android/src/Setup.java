@@ -101,13 +101,13 @@ public class Setup extends Activity {
             if (!Boot.permitted(this)) return;
         }
         CheckBox fileWifi = new CheckBox(this);
-        fileWifi.setText("Автоматически создавать временную сеть Wi-Fi для файлов без роутера");
+        fileWifi.setText("Использовать Wi-Fi Direct и временную сеть для файлов");
         fileWifi.setChecked(canHost && Boot.settings(this).getBoolean("fileWifi", true));
         fileWifi.setEnabled(canHost);
         fileWifi.setOnCheckedChangeListener((box, on) ->
                 Boot.settings(this).edit().putBoolean("fileWifi", on).apply());
         panel.addView(fileWifi);
-        text("Временная сеть может отключить Wi-Fi телефона. Она закроется после передачи.", 15);
+        text("Подтвердите приглашение Wi-Fi Direct от своего ПК, если Android его покажет. При запросе отключить интернет нажмите «Отмена».", 15);
         text("Для файлов выберите ПК ниже. Разрешать мобильный интернет не нужно. Подтвердите приём в уведомлении.", 15);
         if (saved != null) button("Отправить файлы на ПК…", () -> startActivity(new Intent(this, Share.class)));
         text("Android может запретить автоматическую раздачу. В этом случае нажмите уведомление, чтобы открыть настройки модема.", 15);

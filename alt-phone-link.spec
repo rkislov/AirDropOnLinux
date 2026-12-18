@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.7.2
+Version: 0.7.3
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT
@@ -10,7 +10,7 @@ BuildRequires: rust rust-cargo libdbus-devel
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon NetworkManager-bluetooth
 Requires: tun2socks >= 2.6.0
 Requires: python3-module-cryptography nautilus-python python3-module-pybluez
-Requires: iproute2 polkit bluez usbmuxd hostapd
+Requires: iw iproute2 polkit bluez usbmuxd hostapd
 
 %add_findprov_skiplist %_prefix/lib/alt-phone-link/*
 %add_findreq_skiplist %_prefix/lib/alt-phone-link/*
@@ -70,6 +70,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.3-alt0.1
+- Add concurrent Wi-Fi Direct file transfers on compatible adapters.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.2-alt0.1
 - Automatically join an Android local-only hotspot for offline file transfers.
 

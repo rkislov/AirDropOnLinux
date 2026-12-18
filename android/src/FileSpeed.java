@@ -23,22 +23,22 @@ final class FileSpeed {
 
     private FileProtocol.Entry current;
     private long started, base, last;
-    private boolean fast;
+    private String transport;
 
-    String update(FileProtocol.Entry file, long done, boolean wifi) {
+    String update(FileProtocol.Entry file, long done, String mode) {
         long now = SystemClock.elapsedRealtime();
-        if (file != current || fast != wifi) {
+        if (file != current || !mode.equals(transport)) {
             current = file;
             started = now;
             base = done;
             last = 0;
-            fast = wifi;
+            transport = mode;
         }
         if (last != 0 && now - last < 650 && done != file.size) return null;
         last = now;
         double rate = (done - base) * 1000.0 / Math.max(1, now - started);
         String progress = file.size > 0 ? (done * 100 / file.size) + "%" : (done / 1024) + " КиБ";
-        String value = (wifi ? "Wi-Fi" : "Bluetooth") + " · " + progress;
+        String value = mode + " · " + progress;
         if (rate <= 0) return value;
         value += String.format(Locale.getDefault(), " · %.1f КиБ/с", rate / 1024);
         if (file.size >= 0) {
