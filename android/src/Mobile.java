@@ -15,6 +15,7 @@ final class Mobile implements Closeable {
     private final ConnectivityManager manager;
     private final CountDownLatch ready = new CountDownLatch(1);
     private volatile Network cellular;
+    private Handover handover;
     private volatile boolean closed;
     private volatile ServerSocket listener;
     private volatile Socket fast;
@@ -35,6 +36,10 @@ final class Mobile implements Closeable {
     }
 
     void serve(Closeable client, InputStream input, OutputStream output, boolean routed) throws IOException {
+        serve(client, input, output, routed, false);
+    }
+
+    void serve(Closeable client, InputStream input, OutputStream output, boolean routed, boolean seamless) throws IOException {
         NetworkRequest request = new NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
@@ -42,11 +47,13 @@ final class Mobile implements Closeable {
         try { ready.await(11, TimeUnit.SECONDS); }
         catch (InterruptedException stopped) { return; }
         if (cellular == null) { output.write('N'); return; }
-        Relay bt = new Relay(client, input, output, this::connect, this::datagram, null);
         LinkProperties properties = manager.getLinkProperties(cellular);
         boolean ipv6 = properties != null && properties.getRoutes().stream().anyMatch(
             route -> route.isDefaultRoute() && route.getDestination().getAddress() instanceof Inet6Address);
         output.write(routed ? (ipv6 ? '6' : '4') : 'R');
+        Wire radio = new Wire(client, input, output, null);
+        if (seamless) handover = new Handover(radio);
+        Relay bt = new Relay(seamless ? handover : radio, this::connect, this::datagram);
         if (Boot.settings(context).getBoolean("wifi", false)) startWifi(bt);
         bt.serve();
     }
@@ -132,22 +139,33 @@ final class Mobile implements Closeable {
             if (config.getSecurityType() != SoftApConfiguration.SECURITY_TYPE_WPA2_PSK) return;
             server.bind(new InetSocketAddress(ip, 0), 1);
             server.setSoTimeout(35000);
-            byte[] key = new byte[32];
-            new SecureRandom().nextBytes(key);
-            ByteArrayOutputStream data = new ByteArrayOutputStream();
-            DataOutputStream out = new DataOutputStream(data);
-            out.write(ip.getAddress());
-            out.writeShort(server.getLocalPort());
-            out.write(key);
-            out.writeUTF(config.getSsid());
-            out.writeUTF(config.getPassphrase());
-            bt.send('W', 0, data.toByteArray(), data.size());
-            try (Socket socket = server.accept()) {
-                fast = socket;
-                server.close();
-                if (closed) return;
-                socket.setSoTimeout(20000);
-                new Relay(socket, socket.getInputStream(), socket.getOutputStream(), this::connect, this::datagram, key).serve();
+            while (!closed) {
+                byte[] key = new byte[32];
+                new SecureRandom().nextBytes(key);
+                ByteArrayOutputStream data = new ByteArrayOutputStream();
+                DataOutputStream out = new DataOutputStream(data);
+                out.write(ip.getAddress());
+                out.writeShort(server.getLocalPort());
+                out.write(key);
+                out.writeUTF(config.getSsid());
+                out.writeUTF(config.getPassphrase());
+                bt.send('W', 0, data.toByteArray(), data.size());
+                try (Socket socket = server.accept()) {
+                    fast = socket;
+                    if (closed) return;
+                    if (handover == null) {
+                        socket.setSoTimeout(20000);
+                        Wire legacy = new Wire(socket, socket.getInputStream(), socket.getOutputStream(), key);
+                        legacy.write(Handover.HELLO);
+                        new Relay(legacy, this::connect, this::datagram).serve();
+                        return;
+                    }
+                    handover.upgrade(socket, key);
+                }
+                // Re-offer only after a working link was lost. Each attempt gets a
+                // fresh key, even when Android keeps the same hotspot reservation.
+                try { Thread.sleep(4000); }
+                catch (InterruptedException stopped) { return; }
             }
         } catch (IOException | RuntimeException unavailable) {
             // Wi-Fi is optional. Never tear down the Bluetooth channel here.

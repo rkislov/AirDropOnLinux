@@ -1,4 +1,6 @@
 """Local SOCKS5 CONNECT server. The paired RFCOMM channel owns the session."""
+import collections
+import time
 import contextlib
 import ipaddress
 import itertools
@@ -70,16 +72,18 @@ class Channel:
         self.dead = threading.Event()
 
     def send(self, op, ident=0, data=b''):
+        self.write_packet(struct.pack('!cI', op, ident) + data)
+
+    def write_packet(self, packet):
         with self.lock:
-            packet = struct.pack('!cI', op, ident) + data
             if self.cipher:
                 nonce = struct.pack('!IQ', 0, next(self.tx))
                 packet = self.cipher.encrypt(nonce, packet, None)
             self.sock.sendall(struct.pack('!H', len(packet)) + packet)
 
-    def receive(self):
+    def read_packet(self):
         n, = struct.unpack('!H', read(self.sock, 2))
-        if not 5 <= n <= 16405:
+        if not 5 <= n <= 16421:
             raise ValueError()
         packet = read(self.sock, n)
         if self.cipher:
@@ -89,6 +93,10 @@ class Channel:
                 packet = self.cipher.decrypt(nonce, packet, None)
             except InvalidTag as error:
                 raise ValueError() from error
+        return packet
+
+    def receive(self):
+        packet = self.read_packet()
         if len(packet) < 5:
             raise ValueError()
         return (*struct.unpack('!cI', packet[:5]), packet[5:])
@@ -99,7 +107,6 @@ class Channel:
                 op, ident, data = self.receive()
                 if op == b'W' and offer:
                     spawn(offer, data)
-                    offer = None
                 elif op in (b'A', b'D', b'X'):
                     messages = self.clients.get(ident)
                     if messages is not None:
@@ -228,6 +235,138 @@ class Channel:
                     self.send(b'X', ident)
 
 
+class RoamingChannel(Channel):
+    """One stream table above two ordered physical links. Matches Handover.java."""
+    WINDOW = 64
+    HELLO = b'H' + bytes(4)
+
+    def __init__(self, sock):
+        super().__init__(sock)
+        self.radio = Channel(sock)
+        self.wifi = None
+        self.condition = threading.Condition()
+        self.pending = {}
+        self.inbox = collections.deque()
+        self.sent = self.received = self.confirmed = self.epoch = 0
+
+    def send(self, op, ident=0, data=b''):
+        frame = struct.pack('!cI', op, ident) + data
+        with self.condition:
+            self.condition.wait_for(lambda: len(self.pending) < self.WINDOW or self.dead.is_set())
+            if self.dead.is_set():
+                raise ConnectionError()
+            self.sent += 1
+            self.pending[self.sent] = frame
+            self.condition.notify_all()
+
+    def receive(self):
+        with self.condition:
+            self.condition.wait_for(lambda: self.inbox or self.dead.is_set())
+            if self.dead.is_set():
+                raise ConnectionError()
+            frame = self.inbox.popleft()
+            self.condition.notify_all()
+        return (*struct.unpack('!cI', frame[:5]), frame[5:])
+
+    def listen(self, offer=None):
+        spawn(self.run_wire, self.radio)
+        super().listen(offer)
+
+    def attach(self, wire):
+        if wire.read_packet() != self.HELLO:
+            raise ValueError()
+        wire.write_packet(self.HELLO)
+        with self.condition:
+            if self.dead.is_set() or self.wifi is not None:
+                raise ConnectionError()
+            self.wifi = wire
+            self.epoch += 1
+            self.condition.notify_all()
+
+    def detach(self, wire):
+        if wire is self.radio:
+            self.stop()
+            return
+        with self.condition:
+            if self.wifi is wire:
+                self.wifi = None
+                self.epoch += 1
+                self.condition.notify_all()
+        wire.stop()
+
+    def stop(self):
+        with self.condition:
+            super().stop()
+            if self.wifi:
+                self.wifi.stop()
+            self.condition.notify_all()
+
+    def run_wire(self, wire):
+        spawn(self.transmit, wire)
+        try:
+            while not self.dead.is_set():
+                packet = wire.read_packet()
+                if not 16 <= len(packet) <= 16405:
+                    raise ValueError()
+                seq, ack = struct.unpack_from('!QQ', packet)
+                if (seq == 0 and len(packet) != 16) or (seq and len(packet) < 21):
+                    raise ValueError()
+                with self.condition:
+                    if ack > self.sent or seq > self.received + 1:
+                        raise ValueError()
+                    while self.confirmed < ack:
+                        self.confirmed += 1
+                        del self.pending[self.confirmed]
+                    self.condition.notify_all()
+                    if seq <= self.received:
+                        continue
+                    self.condition.wait_for(lambda: len(self.inbox) < self.WINDOW or
+                                            self.dead.is_set() or seq <= self.received)
+                    if wire is not self.radio and wire is not self.wifi:
+                        break
+                    if seq > self.received:
+                        self.inbox.append(packet[16:])
+                        self.received = seq
+                        self.condition.notify_all()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.detach(wire)
+
+    def transmit(self, wire):
+        cursor = acknowledged = last = 0
+        epoch = -1
+        interval = 5 if wire is self.radio else 1
+        try:
+            while not self.dead.is_set():
+                with self.condition:
+                    if wire is not self.radio and wire is not self.wifi:
+                        return
+                    active = wire is (self.wifi or self.radio)
+                    if epoch != self.epoch:
+                        # Both writers restart at the cumulative ACK after every switch.
+                        cursor, epoch = self.confirmed, self.epoch
+                    cursor = max(cursor, self.confirmed)
+                    seq = 0
+                    if active and cursor < self.sent:
+                        cursor += 1
+                        seq = cursor
+                    delay = last + interval - time.monotonic()
+                    if not seq and (not active or acknowledged == self.received) and delay > 0:
+                        self.condition.wait(delay)
+                        continue
+                    acknowledged = self.received
+                    packet = struct.pack('!QQ', seq, acknowledged)
+                    if seq:
+                        packet += self.pending[seq]
+                wire.write_packet(packet)
+                last = time.monotonic()
+        except OSError:
+            pass
+        finally:
+            self.detach(wire)
+
+
 def parse_offer(data):
     ip = ipaddress.IPv4Address(data[:4])
     if not any(ip in ipaddress.ip_network(net) for net in
@@ -313,7 +452,7 @@ class Session:
         self.routed = routed
         self.route = None
         self.address, self.notify = address, notify
-        self.fast = None
+        self.upgrading = threading.Lock()
         self.bt = None
         self.listener = None
         self.slots = threading.BoundedSemaphore(64)
@@ -322,15 +461,15 @@ class Session:
         try:
             port = service_port(self.address)
             sock = secure_socket()
-            self.bt = Channel(sock)
+            self.bt = RoamingChannel(sock)
             sock.connect((self.address, port))
             sock.settimeout(25)
-            sock.sendall(b'INET2\n' if self.routed else b'INET1\n')
+            sock.sendall(b'INET4\n' if self.routed else b'INET3\n')
             try:
                 reply = read(sock, 1)
             except OSError as error:
                 if self.routed:
-                    raise RuntimeError('Нет ответа. Проверьте Bluetooth и обновите APK до 0.6.2.') from error
+                    raise RuntimeError('Нет ответа. Проверьте Bluetooth и обновите APK до 0.6.3.') from error
                 raise
             if reply not in ((b'4', b'6') if self.routed else (b'R',)):
                 raise RuntimeError('Проверьте мобильную сеть и разрешение интернета в Phone Link на Android.')
@@ -346,34 +485,33 @@ class Session:
             raise
         spawn(self.bt.listen, self.upgrade)
         spawn(self.accept)
-        spawn(self.ping, self.bt)
-
-    def ping(self, channel):
-        try:
-            while not channel.dead.wait(6):
-                channel.send(b'P')
-        except OSError:
-            channel.stop()
 
     def upgrade(self, data):
+        if not self.upgrading.acquire(timeout=8):
+            return
+        connected = False
         try:
             ip, port, key, ssid, password = parse_offer(data)
             with local_wifi(ssid, password, self.bt.dead) as iface:
                 with wifi_socket(iface, ip, port) as sock:
-                    channel = Channel(sock, key)
-                    if channel.receive() != (b'H', 0, b'') or self.bt.dead.is_set():
-                        return
-                    self.fast = channel
-                    self.notify('Wi-Fi · новые соединения через телефон')
-                    spawn(self.ping, channel)
-                    channel.listen()
+                    sock.settimeout(5)
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    wire = Channel(sock, key)
+                    self.bt.attach(wire)
+                    connected = True
+                    try:
+                        self.notify('Wi-Fi · соединения перенесены')
+                        self.bt.run_wire(wire)
+                    finally:
+                        self.bt.detach(wire)
         except Exception:
-            # Optional Wi-Fi may be denied by policy. Never log the offer or PSK.
+            # Wi-Fi is optional. Do not log the offer, key or password.
             pass
         finally:
-            self.fast = None
+            self.upgrading.release()
             if not self.bt.dead.is_set():
-                self.notify('Bluetooth · ускорение Wi-Fi недоступно')
+                self.notify('Bluetooth · соединения перенесены' if connected else
+                            'Bluetooth · ускорение Wi-Fi недоступно')
 
     def accept(self):
         try:
@@ -394,8 +532,7 @@ class Session:
 
     def handle(self, client):
         try:
-            channel = self.fast
-            (channel if channel and not channel.dead.is_set() else self.bt).client(client, self.routed)
+            self.bt.client(client, self.routed)
         finally:
             self.slots.release()
 
@@ -404,7 +541,5 @@ class Session:
             self.route.stop()
         if self.bt:
             self.bt.stop()
-        if self.fast:
-            self.fast.stop()
         if self.listener:
             self.listener.close()

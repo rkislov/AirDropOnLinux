@@ -28,7 +28,7 @@ class Routing(unittest.TestCase):
                 patch('routing.Route.start') as start:
             with self.assertRaises(RuntimeError):
                 relay.Session('test', print, routed=True).start()
-            sock.sendall.assert_called_once_with(b'INET2\n')
+            sock.sendall.assert_called_once_with(b'INET4\n')
             sock.close.assert_called_once()
             start.assert_not_called()
 

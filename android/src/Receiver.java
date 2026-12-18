@@ -113,7 +113,7 @@ public class Receiver extends Service {
                         for (byte b : "NET".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
                             if (in.read() != b) throw new IOException();
                         int version = in.read();
-                        if ((version != '1' && version != '2') || in.read() != '\n') throw new IOException();
+                        if ((version < '1' || version > '4') || in.read() != '\n') throw new IOException();
                         if (!address.equals(Boot.selected(this)) || !Boot.permitted(this)
                                 || !address.equals(Boot.settings(this).getString("internet", null))) {
                             socket.getOutputStream().write('D');
@@ -122,7 +122,7 @@ public class Receiver extends Service {
                         timer.removeCallbacks(timeout);
                         getSystemService(NotificationManager.class).notify(1, notice("Мобильный интернет для " + address));
                         try (Mobile mobile = new Mobile(this)) {
-                            mobile.serve(socket, in, socket.getOutputStream(), version == '2');
+                            mobile.serve(socket, in, socket.getOutputStream(), version == '2' || version == '4', version >= '3');
                         } catch (RuntimeException unavailable) {
                             // Cellular data may be restricted.
                         } finally {

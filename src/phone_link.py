@@ -299,7 +299,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.6.2 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.6.3 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))

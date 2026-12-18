@@ -4,63 +4,35 @@ import java.io.*;
 import java.net.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.util.concurrent.*;
-import javax.crypto.Cipher;
-import javax.crypto.spec.*;
 
 /** Multiplex TCP streams and connected UDP sockets on a bonded RFCOMM link or its authenticated Wi-Fi companion. */
 final class Relay implements Closeable {
     interface Dialer { Socket connect(String host, int port) throws IOException; }
     interface UdpDialer { DatagramSocket connect(String host, int port) throws IOException; }
     private final UdpDialer udp;
-    private final DataInputStream input;
-    private final DataOutputStream output;
-    private final Closeable link;
+    private final Transport link;
     private final Dialer dialer;
-    private final byte[] key;
-    private long sent, received;
     private final ConcurrentMap<Integer,Stream> streams = new ConcurrentHashMap<>();
     private final ExecutorService pool = new ThreadPoolExecutor(0, 144, 30, TimeUnit.SECONDS,
         new SynchronousQueue<>());
     private volatile boolean closed;
 
-    Relay(Closeable link, InputStream in, OutputStream out, Dialer dialer, UdpDialer udp, byte[] key) {
+    Relay(Transport link, Dialer dialer, UdpDialer udp) {
         this.link = link;
-        this.input = new DataInputStream(in);
-        this.output = new DataOutputStream(out);
         this.dialer = dialer;
         this.udp = udp;
-        this.key = key;
     }
 
-    private byte[] transform(int mode, long seq, byte[] data) throws IOException {
-        if (key == null) return data;
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            byte[] nonce = ByteBuffer.allocate(12).putInt(mode == Cipher.ENCRYPT_MODE ? 1 : 0).putLong(seq).array();
-            cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
-            return cipher.doFinal(data);
-        } catch (GeneralSecurityException error) { throw new IOException(error); }
-    }
-
-    synchronized void send(int op, int id, byte[] data, int length) throws IOException {
+    void send(int op, int id, byte[] data, int length) throws IOException {
         byte[] raw = ByteBuffer.allocate(5 + length).put((byte)op).putInt(id).put(data, 0, length).array();
-        byte[] packet = transform(Cipher.ENCRYPT_MODE, sent++, raw);
-        output.writeShort(packet.length);
-        output.write(packet);
-        output.flush();
+        link.write(raw);
     }
 
     void serve() throws IOException {
         try {
-            if (key != null) send('H', 0, new byte[0], 0);
             while (!closed) {
-                int n = input.readUnsignedShort();
-                if (n < 5 || n > 16405) throw new IOException();
-                byte[] packet = new byte[n];
-                input.readFully(packet);
-                ByteBuffer frame = ByteBuffer.wrap(transform(Cipher.DECRYPT_MODE, received++, packet));
+                ByteBuffer frame = ByteBuffer.wrap(link.read());
                 if (frame.remaining() < 5) throw new IOException();
                 int op = frame.get(), id = frame.getInt();
                 byte[] body = new byte[frame.remaining()];

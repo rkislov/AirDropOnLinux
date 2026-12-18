@@ -22,7 +22,7 @@ public class Smoke extends Instrumentation {
                  android.net.LocalSocket socket = server.accept();
                  Mobile mobile = new Mobile(ctx)) {
                 if (socket.getPeerCredentials().getUid() != 2000) throw new java.io.IOException();
-                mobile.serve(socket, socket.getInputStream(), socket.getOutputStream(), "system".equals(mode));
+                mobile.serve(socket, socket.getInputStream(), socket.getOutputStream(), "system".equals(mode), true);
             } catch (Exception error) {
                 result.putString("end", error.toString());
             }

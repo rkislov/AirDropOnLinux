@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.6.2
+Version: 0.6.3
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
@@ -85,6 +85,9 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.3-alt0.1
+- Preserve open TCP and UDP flows during Bluetooth and Wi-Fi handover.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.2-alt0.1
 - Add NetworkManager TUN routing for TCP, UDP and DNS over Android.
 

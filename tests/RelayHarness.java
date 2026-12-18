@@ -2,23 +2,39 @@ package ru.altlinux.phonewake;
 
 import java.io.*;
 import java.net.*;
+import java.util.Arrays;
 
-/** Substitute loopback for the two radios. Only the test's echo port is reachable. */
+/** Two loopback listeners substitute for the radios. Only the echo port is reachable. */
 public class RelayHarness {
     public static void main(String[] args) throws Exception {
         int target = Integer.parseInt(args[0]);
-        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-            System.out.println(server.getLocalPort());
+        InetAddress local = InetAddress.getByName("127.0.0.1");
+        try (ServerSocket server = new ServerSocket(0, 1, local);
+             ServerSocket wifi = new ServerSocket(0, 1, local)) {
+            System.out.println(server.getLocalPort() + " " + wifi.getLocalPort());
             try (Socket link = server.accept()) {
-                Relay relay = new Relay(link, link.getInputStream(), link.getOutputStream(), (host, port) -> {
+                Wire wire = new Wire(link, link.getInputStream(), link.getOutputStream(), null);
+                Handover transport = new Handover(wire);
+                Thread upgrades = new Thread(() -> {
+                    for (int attempt = 1; !wifi.isClosed(); attempt++) {
+                        try (Socket fast = wifi.accept()) {
+                            byte[] key = new byte[32];
+                            Arrays.fill(key, (byte)attempt);
+                            transport.upgrade(fast, key);
+                        } catch (IOException ignored) {}
+                    }
+                });
+                upgrades.setDaemon(true);
+                upgrades.start();
+                Relay relay = new Relay(transport, (host, port) -> {
                     if (!host.equals("echo.test") || port != target) throw new IOException();
-                    return new Socket("127.0.0.1", target);
-                }, (host, udpPort) -> {
-                    if (!host.equals("127.0.0.1") || udpPort != target) throw new IOException();
+                    return new Socket(local, target);
+                }, (host, port) -> {
+                    if (!host.equals("127.0.0.1") || port != target) throw new IOException();
                     DatagramSocket udp = new DatagramSocket();
-                    udp.connect(InetAddress.getByName(host), udpPort);
+                    udp.connect(local, target);
                     return udp;
-                }, args.length == 2 ? new byte[32] : null);
+                });
                 try { relay.serve(); } catch (IOException closed) {}
             }
         }
