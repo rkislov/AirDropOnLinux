@@ -217,6 +217,7 @@ class PhoneLink(Gtk.Application):
         self.wifi.connect("changed", lambda _: self.update_network_controls())
         self.network_status = label()
         internet.pack_start(self.network_status, False, False, 0)
+        internet.pack_start(label(tether.IPHONE_HELP), False, False, 0)
         internet.pack_start(label("После установки пакета заново войдите в сеанс GNOME или KDE. Для запуска модема из меню сети откройте вкладку Bluetooth."), False, False, 0)
 
         airdrop = self.page(tabs, "AirDrop")
@@ -258,13 +259,15 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Сопрягите телефон с компьютером. Для интернета по Bluetooth разрешите режим модема на телефоне."), False, False, 0)
+        bt.pack_start(label("Android можно оставить в кармане. Сопрягите его с компьютером и оставьте «Bluetooth-модем» включённым. Выберите Bluetooth или сохранённую сеть с резервным подключением."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
         self.target = Gtk.ComboBoxText()
         self.network_row(bt, "Подключение из меню сети", self.target, button("Сохранить", self.save_phone))
-        bt.pack_start(label("Для Wi-Fi сначала сохраните сеть. На телефоне настройте автоматизацию «При подключении к этому ПК по Bluetooth → включить режим модема». Могут подключиться и другие профили, включая звук."), False, False, 0)
+        bt.pack_start(label("Android · Wi-Fi или Bluetooth подключает выбранную сеть, если она доступна. Иначе используется Bluetooth-модем того же телефона."), False, False, 0)
+        bt.pack_start(label(tether.IPHONE_HELP), False, False, 0)
+        bt.pack_start(label("Режим «Автоматизация» рассчитан на сценарий включения точки доступа при соединении Bluetooth с этим ПК. Возможно переключение звука."), False, False, 0)
         self.bt_status = label()
         bt.pack_start(self.bt_status, False, False, 0)
         tabs.connect("switch-page", lambda _, page, index: self.load_phones() if index == 3 else None)
@@ -314,7 +317,9 @@ class PhoneLink(Gtk.Application):
             self.target.remove_all()
             self.target.append("pan", "Bluetooth-модем (PAN)")
             for p in profiles:
-                self.target.append(p.uuid, f"Wi-Fi · {p.name} ({p.uuid[:8]})")
+                self.target.append(tether.ANDROID + p.uuid, f"Android · Wi-Fi или Bluetooth · {p.name} ({p.uuid[:8]})")
+            for p in profiles:
+                self.target.append(p.uuid, f"Автоматизация · {p.name} ({p.uuid[:8]})")
             self.phone.remove_all()
             self.bt_status.set_text("" if phones else "Включите Bluetooth и выполните сопряжение.")
             for p in phones:
@@ -328,8 +333,9 @@ class PhoneLink(Gtk.Application):
         if not address or not target:
             return
         try:
-            self.saved[address] = None if target == "pan" else target
-            tether.save(address, self.saved[address])
+            selected = None if target == "pan" else target
+            tether.save(address, selected)
+            self.saved[address] = selected
             self.bt_status.set_text("Сохранено. Откройте меню сети и выберите телефон.")
         except (OSError, GLib.Error, RuntimeError) as error:
             self.bt_status.set_text(str(error))

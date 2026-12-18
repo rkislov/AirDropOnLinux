@@ -15,6 +15,53 @@ class Modem(unittest.TestCase):
     def devices(self):
         return list(tether.paired(self.tree, {ADDRESS: "saved"}))
 
+    def android(self):
+        return list(tether.paired(self.tree, {ADDRESS: tether.ANDROID + "saved"}))
+
+    @patch("tether.pan")
+    @patch("tether.available", return_value=True)
+    @patch("tether.nmcli")
+    def test_android_wifi(self, cli, available, pan):
+        with patch("tether.phones", return_value=self.android()):
+            self.assertIn("Wi-Fi", tether.connect(ADDRESS))
+        available.assert_called_once_with("saved")
+        cli.assert_called_once_with("connection", "up", "uuid", "saved")
+        pan.assert_not_called()
+
+    @patch("tether.call")
+    @patch("tether.pan")
+    def test_android_pocket(self, pan, bluez):
+        for radio in (False, RuntimeError("Wi-Fi off")):
+            phones = self.android()
+            with patch("tether.phones", return_value=phones), patch("tether.available", side_effect=[radio]):
+                self.assertIn("Bluetooth", tether.connect(ADDRESS))
+            pan.assert_called_once_with(phones[0])
+            pan.reset_mock()
+        bluez.assert_not_called()
+
+    @patch("tether.available", return_value=True)
+    @patch("tether.nmcli", side_effect=RuntimeError("Wi-Fi unavailable"))
+    @patch("tether.pan")
+    def test_android_failed_activation(self, pan, cli, available):
+        phones = self.android()
+        with patch("tether.phones", return_value=phones):
+            tether.connect(ADDRESS)
+        pan.assert_called_once_with(phones[0])
+
+    @patch("tether.available", return_value=False)
+    @patch("tether.pan", side_effect=RuntimeError("PAN off"))
+    def test_android_both_off(self, pan, available):
+        with patch("tether.phones", return_value=self.android()):
+            with self.assertRaisesRegex(RuntimeError, "Bluetooth-модем.*PAN off"):
+                tether.connect(ADDRESS)
+
+    @patch("tether.pan", side_effect=RuntimeError("PAN off"))
+    def test_iphone_unlock(self, pan):
+        self.device["Alias"] = "iPhone"
+        with patch("tether.phones", return_value=list(tether.paired(self.tree, {}))):
+            with self.assertRaisesRegex(RuntimeError, "Разблокируйте iPhone"):
+                tether.connect(ADDRESS)
+
     def test_presence(self):
         self.assertIn("сопряжён", self.devices()[0]["label"])
         self.device["RSSI"] = -60

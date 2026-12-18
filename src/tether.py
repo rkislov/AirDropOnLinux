@@ -16,6 +16,9 @@ BLUEZ = "org.bluez"
 DEVICE = BLUEZ + ".Device1"
 ADAPTER = BLUEZ + ".Adapter1"
 NAP = "00001116-0000-1000-8000-00805f9b34fb"
+ANDROID = "android:"
+IPHONE_HELP = ("Разблокируйте iPhone, откройте «Настройки → Режим модема», "
+               "включите «Разрешать другим» и оставьте экран открытым до подключения.")
 CONFIG = Path(GLib.get_user_config_dir()) / "alt-phone-link" / "tether.json"
 
 
@@ -69,6 +72,8 @@ def paired(tree, mapping):
         profile = mapping.get(address)
         connected = d.get("Connected", False)
         mode = "Wi-Fi" if profile else "Bluetooth"
+        if profile and profile.startswith(ANDROID):
+            mode = "Wi-Fi / Bluetooth"
         status = "на связи" if connected else "рядом" if "RSSI" in d else "сопряжён"
         yield dict(address=address, name=name, path=path, connected=connected,
                    profile=profile, label=f"{name} · {mode} · {status}")
@@ -138,6 +143,32 @@ def available(target):
                for p in d.get_available_connections())
 
 
+def is_iphone(phone):
+    return bool(re.search(r"iphone|айфон", phone["name"], re.I))
+
+
+def android_connect(phone, target):
+    """Use only the explicitly bound Wi-Fi UUID or this same phone's PAN."""
+    network_errors = (RuntimeError, GLib.Error, subprocess.TimeoutExpired)
+    wifi_error = None
+    try:
+        if available(target):
+            nmcli("connection", "up", "uuid", target)
+            return phone["name"] + " · Wi-Fi"
+    except network_errors as error:
+        wifi_error = str(error)
+
+    # No generic Device1.Connect here. PAN works independently of audio profiles
+    # and does not require the Wi-Fi access point or phone-side automation.
+    try:
+        pan(phone)
+    except network_errors as error:
+        details = f"Wi-Fi — {wifi_error}. " if wifi_error else "Сеть Wi-Fi не видна. "
+        raise RuntimeError("На Android проверьте Bluetooth-модем и сопряжение. "
+                           + details + "Bluetooth — " + str(error)) from error
+    return phone["name"] + " · Bluetooth"
+
+
 def connect(address):
     try:
         phone = next((p for p in phones() if p["address"] == address), None)
@@ -146,11 +177,14 @@ def connect(address):
     if not phone:
         raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
     target = phone["profile"]
+    if target and target.startswith(ANDROID):
+        return android_connect(phone, target[len(ANDROID):])
     if not target:
         try:
             pan(phone)
-        except RuntimeError as error:
-            raise RuntimeError("Разрешите Bluetooth-модем на телефоне. " + str(error)) from error
+        except (RuntimeError, GLib.Error, subprocess.TimeoutExpired) as error:
+            hint = IPHONE_HELP if is_iphone(phone) else "Проверьте Bluetooth-модем на телефоне."
+            raise RuntimeError(hint + " " + str(error)) from error
     else:
         if not available(target):
             if not phone["connected"]:
@@ -158,6 +192,8 @@ def connect(address):
                 try:
                     call(bus, phone["path"], DEVICE, "Connect", 20000)
                 except GLib.Error as error:
+                    if is_iphone(phone):
+                        raise RuntimeError(IPHONE_HELP) from error
                     raise RuntimeError("Не удалось подключиться по Bluetooth. Проверьте сопряжение "
                                        "или включите точку доступа вручную. " + error.message) from error
             for second in range(30):
@@ -170,6 +206,9 @@ def connect(address):
                 if available(target):
                     break
             else:
-                raise RuntimeError("Сеть не появилась. Проверьте автоматизацию или включите модем вручную.")
+                hint = IPHONE_HELP
+                if not is_iphone(phone):
+                    hint = "Проверьте автоматизацию или выберите «Wi-Fi или Bluetooth» для Android."
+                raise RuntimeError("Сеть не появилась. " + hint)
         nmcli("connection", "up", "uuid", target)
     return phone["name"]

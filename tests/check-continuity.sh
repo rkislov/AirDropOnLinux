@@ -16,4 +16,5 @@ xvfb-run -a dbus-run-session -- bash -ec '
     timeout 10 gdbus wait --system org.freedesktop.NetworkManager
     python3 wayland/networks.py
     dbus-run-session -- python3 check-continuity.py
+    dbus-run-session -- python3 check-android.py
 '
