@@ -16,6 +16,19 @@ GTK-приложение для ALT p11. В одном окне доступны
 | --- | --- |
 | [![Меню GNOME](docs/screenshots/gnome.png)](docs/screenshots/gnome.png) | [![Меню KDE](docs/screenshots/plasma.png)](docs/screenshots/plasma.png) |
 
+### Wayland
+
+Проверка версии 0.3.0 на ALT p11 (aarch64) во вложенных сеансах Wayland. После снятия отметки у Pixel 9 возвращается значок Wi-Fi. У iPhone остаются кольца. Сети созданы через python-dbusmock.
+
+| Рабочий стол | Оба телефона отмечены | Отмечен только iPhone |
+| --- | --- | --- |
+| GNOME Shell 48.5 | [До](docs/screenshots/gnome-wayland-marked.png) | [После](docs/screenshots/gnome-wayland-unmarked.png) |
+| KDE Plasma 6.7.6 | [До](docs/screenshots/kde-wayland-marked.png) | [После](docs/screenshots/kde-wayland-unmarked.png) |
+
+[Как повторить проверку Wayland](tests/wayland/README.md). На физических телефонах передачу файлов и подключение к интернету пока не проверяли.
+
+### Приложение
+
 GTK-приложение с демонстрационными устройствами.
 
 | Режим модема | AirDrop | Quick Share |
