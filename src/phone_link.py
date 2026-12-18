@@ -30,12 +30,17 @@ def button(text, callback):
 
 def background(action, callback):
     def run():
+        # libnm dispatches to the thread-default context. GTK owns the main one.
+        context = GLib.MainContext.new()
+        context.push_thread_default()
         try:
             result = action()
         except (OSError, RuntimeError, subprocess.SubprocessError, GLib.Error) as error:
             GLib.idle_add(callback, None, str(error))
         else:
             GLib.idle_add(callback, result, None)
+        finally:
+            context.pop_thread_default()
 
     Thread(target=run, daemon=True).start()
 
