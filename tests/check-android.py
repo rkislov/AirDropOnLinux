@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import dbus
 
@@ -17,10 +17,22 @@ bluez.PairDevice("hci0", address)
 target = next(p.uuid for p in wifi_profiles() if p.name == "Pixel 9")
 app = PhoneLink()
 passed = False
+reader = None
 
 
 def check():
-    global passed
+    global passed, reader
+    if reader:
+        if reader.poll() is None:
+            return True
+        assert reader.returncode == 0
+        row = next(p for p in json.load(reader.stdout) if p["address"] == address)
+        assert row["battery"] == 73 and row["signal"] == 2 and row["state"] == "wifi"
+        assert "73%" in row["details"] and "2/4" in row["details"]
+        app.internet = None
+        passed = True
+        app.quit()
+        return False
     if app.tabs.get_current_page() != 3:
         app.tabs.set_current_page(3)
         return True
@@ -47,9 +59,11 @@ def check():
     app.target.set_active_id("pan")
     app.phone.set_active_id(address)
     assert app.target.get_active_id() == tether.ANDROID + target
-    passed = True
-    app.quit()
-    return False
+    app.internet = Mock()
+    app.internet.snapshot.return_value = {"address": address, "state": "wifi", "sample": [73, 2]}
+    reader = subprocess.Popen(["python3", str(Path(tether.__file__).with_name("phone_link.py")),
+                               "--phones"], stdout=subprocess.PIPE)
+    return True
 
 
 GLib.timeout_add(200, check)

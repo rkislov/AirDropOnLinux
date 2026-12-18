@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.6.3
+Version: 0.6.5
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
@@ -85,6 +85,9 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.5-alt0.1
+- Combine automatic reconnection with Android battery and cellular signal in both network menus.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.3-alt0.1
 - Preserve open TCP and UDP flows during Bluetooth and Wi-Fi handover.
 

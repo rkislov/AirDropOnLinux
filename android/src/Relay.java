@@ -10,6 +10,8 @@ import java.util.concurrent.*;
 final class Relay implements Closeable {
     interface Dialer { Socket connect(String host, int port) throws IOException; }
     interface UdpDialer { DatagramSocket connect(String host, int port) throws IOException; }
+    interface Status { byte[] read(); }
+    Status status;
     private final UdpDialer udp;
     private final Transport link;
     private final Dialer dialer;
@@ -55,7 +57,10 @@ final class Relay implements Closeable {
                         if (body.length == 0 || !stream.queue.offer(body, 5, TimeUnit.SECONDS)) stream.finish();
                     } catch (InterruptedException stopped) { return; }
                 } else if (op == 'P') {
-                    send('P', 0, body, 0);
+                    if (status != null && id == 0 && body.length == 1 && body[0] == 'T') {
+                        byte[] sample = status.read();
+                        send('T', 0, sample, sample.length);
+                    } else send('P', 0, body, 0);
                 } else throw new IOException();
             }
         } finally { close(); }

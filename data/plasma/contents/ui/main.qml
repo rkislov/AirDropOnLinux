@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls as Controls
+import QtQuick.Layouts
 import "phones.mjs" as Phones
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
@@ -17,6 +18,7 @@ PlasmoidItem {
             Repeater {
                 model: networks.phones
                 delegate: Controls.ItemDelegate {
+                    id: phoneRow
                     required property var modelData
                     width: parent.width
                     padding: 8
@@ -29,6 +31,34 @@ PlasmoidItem {
                     }
                     icon.source: Qt.resolvedUrl("rings.svg")
                     text: modelData.label
+                    Accessible.name: text + (modelData.details ? ", " + modelData.details : "")
+                    contentItem: RowLayout {
+                        spacing: 10
+                        Image {
+                            source: phoneRow.icon.source
+                            sourceSize.width: 22
+                            sourceSize.height: 22
+                        }
+                        ColumnLayout {
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                text: phoneRow.text
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                            }
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                text: phoneRow.modelData.details || ""
+                                textFormat: Text.PlainText
+                                visible: text.length > 0
+                                opacity: 0.8
+                                elide: Text.ElideRight
+                                font.pixelSize: Math.max(11, phoneRow.font.pixelSize - 1)
+                            }
+                        }
+                    }
                     onClicked: networks.connectPhone(modelData.address)
                 }
             }

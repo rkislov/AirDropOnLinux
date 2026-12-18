@@ -1,4 +1,6 @@
 import {phonePattern} from './phones.mjs';
+import St from 'gi://St';
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import GLib from 'gi://GLib';
@@ -32,7 +34,9 @@ export default class PhoneLink extends Extension {
             this._phones = new PopupMenu.PopupMenuSection();
             this._wifi.addMenuItem(this._phones, 0);
             this._wifiSignal = this._wifi.connect('open-state-changed', (_, open) => {
+                this._stopStatus();
                 this._generation = {};
+                this._last = null;
                 this._phones.removeAll();
                 if (open)
                     this._load(this._generation, '--phones');
@@ -47,21 +51,37 @@ export default class PhoneLink extends Extension {
             const [, output] = proc.communicate_utf8_finish(result);
             if (generation !== this._generation || !proc.get_successful())
                 return;
-            if (option === '--scan' && this._last === output)
-                return;
-            this._last = output;
             const phones = JSON.parse(output);
-            this._phones.removeAll();
-            for (const phone of phones) {
-                const item = new PopupMenu.PopupImageMenuItem(phone.label, rings);
-                item.connect('activate', () => Gio.Subprocess.new(
-                    ['/usr/bin/alt-phone-link', '--tether', phone.address], Gio.SubprocessFlags.NONE));
-                this._phones.addMenuItem(item);
+            if (this._last !== output) {
+                this._last = output;
+                this._phones.removeAll();
+                for (const phone of phones) {
+                    const item = new PopupMenu.PopupBaseMenuItem();
+                    item.add_child(new St.Icon({icon_name: rings, style_class: 'popup-menu-icon',
+                        y_align: Clutter.ActorAlign.CENTER}));
+                    const lines = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+                        x_expand: true});
+                    lines.add_child(new St.Label({text: phone.label}));
+                    if (phone.details)
+                        lines.add_child(new St.Label({text: phone.details, style_class: 'caption'}));
+                    item.add_child(lines);
+                    item.accessible_name = [phone.label, phone.details].filter(Boolean).join(', ');
+                    item.connect('activate', () => Gio.Subprocess.new(
+                        ['/usr/bin/alt-phone-link', '--tether', phone.address], Gio.SubprocessFlags.NONE));
+                    this._phones.addMenuItem(item);
+                }
+                if (phones.length)
+                    this._phones.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
             }
-            if (phones.length)
-                this._phones.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
             if (phones.length && option === '--phones')
                 this._load(generation, '--scan');
+            else if (phones.some(p => p.state || p.profile === 'internet' || p.profile === 'system-internet'))
+                this._statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
+                    this._statusTimer = 0;
+                    if (generation === this._generation)
+                        this._load(generation, '--refresh');
+                    return GLib.SOURCE_REMOVE;
+                });
         });
     }
 
@@ -90,7 +110,15 @@ export default class PhoneLink extends Extension {
         }
     }
 
+    _stopStatus() {
+        if (this._statusTimer)
+            GLib.Source.remove(this._statusTimer);
+        this._statusTimer = 0;
+        this._generation = null;
+    }
+
     _stop() {
+        this._stopStatus();
         if (this._timer)
             GLib.Source.remove(this._timer);
         this._timer = 0;

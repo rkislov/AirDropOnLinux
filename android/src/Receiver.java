@@ -113,10 +113,16 @@ public class Receiver extends Service {
                         for (byte b : "NET".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
                             if (in.read() != b) throw new IOException();
                         int version = in.read();
-                        if ((version < '1' || version > '4') || in.read() != '\n') throw new IOException();
+                        if ((version < '0' || version > '4') || in.read() != '\n') throw new IOException();
                         if (!address.equals(Boot.selected(this)) || !Boot.permitted(this)
                                 || !address.equals(Boot.settings(this).getString("internet", null))) {
                             socket.getOutputStream().write('D');
+                            continue;
+                        }
+                        if (version == '0') {
+                            // Read-only, after the very same trust checks as Internet access.
+                            socket.getOutputStream().write(PhoneStatus.read(this));
+                            socket.getOutputStream().flush();
                             continue;
                         }
                         timer.removeCallbacks(timeout);

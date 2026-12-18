@@ -1,5 +1,6 @@
 #include <QGuiApplication>
 #include <QProcess>
+#include <QTimer>
 #include <QPointer>
 #include <QJsonDocument>
 #include <QQmlExtensionPlugin>
@@ -42,9 +43,9 @@ public:
         QProcess::startDetached("/usr/bin/alt-phone-link", {"--tether", address});
     }
 
-    void loadPhones(bool scan = false) {
+    void loadPhones(QString option = "--phones") {
         auto proc = new QProcess(this);
-        connect(proc, &QProcess::finished, this, [this, proc, scan, epoch = generation](int code) {
+        connect(proc, &QProcess::finished, this, [this, proc, option, epoch = generation](int code) {
             proc->deleteLater();
             if (code || !view || epoch != generation)
                 return;
@@ -53,10 +54,23 @@ public:
                 devices = result;
                 emit phonesChanged();
             }
-            if (!scan && !devices.empty())
-                loadPhones(true);
+            if (option == "--phones" && !devices.empty()) {
+                loadPhones("--scan");
+                return;
+            }
+            for (const auto &device : devices) {
+                const auto phone = device.toMap();
+                const auto mode = phone.value("profile").toString();
+                if (phone.contains("state") || mode == "internet" || mode == "system-internet") {
+                    QTimer::singleShot(10000, this, [this, epoch] {
+                        if (view && generation == epoch)
+                            loadPhones("--refresh");
+                    });
+                    break;
+                }
+            }
         });
-        proc->start("/usr/bin/alt-phone-link", {scan ? "--scan" : "--phones"});
+        proc->start("/usr/bin/alt-phone-link", {option});
     }
 
     NetworkRows() {

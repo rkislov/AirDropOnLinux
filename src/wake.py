@@ -1,4 +1,4 @@
-"""One fixed request to a paired Android receiver. Run as a bounded child process."""
+"""Bounded Bluetooth requests to a paired Android receiver."""
 import socket
 import sys
 
@@ -58,6 +58,18 @@ def request(address):
 
 if __name__ == "__main__":
     try:
-        print(request(sys.argv[1]))
+        if sys.argv[1] == '--port':
+            print(service_port(sys.argv[2]))
+        elif sys.argv[1] == '--status':
+            address = sys.argv[2]
+            port = service_port(address)
+            with secure_socket() as link:
+                link.connect((address, port))
+                link.sendall(b'INET0\n')
+                sample = link.makefile('rb').read(2)
+                if len(sample) == 2:
+                    sys.stdout.buffer.write(sample)
+        else:
+            print(request(sys.argv[1]))
     except (RuntimeError, OSError, ImportError) as error:
         sys.exit(str(error))

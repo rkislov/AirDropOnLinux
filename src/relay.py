@@ -1,16 +1,29 @@
 """Local SOCKS5 CONNECT server. The paired RFCOMM channel owns the session."""
 import collections
-import time
 import contextlib
 import ipaddress
 import itertools
 import queue
 import select
 import socket
+import subprocess
 import struct
+import sys
 import threading
+import time
+from pathlib import Path
 
-from wake import service_port, secure_socket
+from wake import secure_socket
+
+
+def service_port(address):
+    # BlueZ service discovery can block while the adapter is waking.
+    result = subprocess.run([sys.executable, '-I', str(Path(__file__).with_name('wake.py')),
+                             '--port', address], capture_output=True, timeout=10)
+    if result.returncode or not result.stdout.strip().isdigit():
+        raise RuntimeError('Служба Phone Link на телефоне недоступна.')
+    return int(result.stdout)
+
 
 PORT = 10861
 
@@ -69,6 +82,7 @@ class Channel:
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
         self.clients = {}
+        self.sample = (0, b"")
         self.dead = threading.Event()
 
     def send(self, op, ident=0, data=b''):
@@ -107,6 +121,9 @@ class Channel:
                 op, ident, data = self.receive()
                 if op == b'W' and offer:
                     spawn(offer, data)
+                elif op == b'T' and ident == 0:
+                    if len(data) == 2:
+                        self.sample = (time.monotonic(), data)
                 elif op in (b'A', b'D', b'X'):
                     messages = self.clients.get(ident)
                     if messages is not None:
@@ -451,6 +468,7 @@ class Session:
     def __init__(self, address, notify, routed=False):
         self.routed = routed
         self.route = None
+        self.intentional = threading.Event()
         self.address, self.notify = address, notify
         self.upgrading = threading.Lock()
         self.bt = None
@@ -460,6 +478,8 @@ class Session:
     def start(self):
         try:
             port = service_port(self.address)
+            if self.intentional.is_set():
+                raise ConnectionAbortedError()
             sock = secure_socket()
             self.bt = RoamingChannel(sock)
             sock.connect((self.address, port))
@@ -471,20 +491,42 @@ class Session:
                 if self.routed:
                     raise RuntimeError('Нет ответа. Проверьте Bluetooth и обновите APK до 0.6.3.') from error
                 raise
+            if self.intentional.is_set():
+                raise ConnectionAbortedError()
+            if reply == b'D':
+                raise Rejected('Телефон отозвал разрешение на передачу данных.')
             if reply not in ((b'4', b'6') if self.routed else (b'R',)):
                 raise RuntimeError('Проверьте мобильную сеть и разрешение интернета в Phone Link на Android.')
             self.listener = socket.create_server(('127.0.0.1', 0 if self.routed else PORT))
             self.listener.settimeout(1)
             if self.routed:
                 from routing import Route
-                self.route = Route()
-                self.route.start(self.listener.getsockname()[1], reply == b'6')
+                route = Route()
+                try:
+                    route.start(self.listener.getsockname()[1], reply == b'6')
+                except Exception as error:
+                    # Do not keep requesting polkit authorization during retries.
+                    raise Rejected(f'NetworkManager не активировал подключение. {error}') from error
+                self.route = route
                 spawn(self.route.watch, self.stop)
         except Exception:
             self.stop()
             raise
+        if self.intentional.is_set():
+            self.cleanup()
+            raise ConnectionAbortedError()
         spawn(self.bt.listen, self.upgrade)
+        spawn(self.poll_status)
         spawn(self.accept)
+
+    def poll_status(self):
+        try:
+            while not self.bt.dead.is_set():
+                self.bt.send(b'P', 0, b'T')
+                if self.bt.dead.wait(10):
+                    break
+        except OSError:
+            self.bt.stop()
 
     def upgrade(self, data):
         if not self.upgrading.acquire(timeout=8):
@@ -527,7 +569,7 @@ class Session:
         except OSError:
             pass
         finally:
-            self.stop()
+            self.cleanup()
             self.notify(None)
 
     def handle(self, client):
@@ -537,9 +579,116 @@ class Session:
             self.slots.release()
 
     def stop(self):
+        self.intentional.set()
+        self.cleanup()
+
+    def cleanup(self):
         if self.route:
             self.route.stop()
         if self.bt:
             self.bt.stop()
         if self.listener:
             self.listener.close()
+
+
+class Rejected(RuntimeError):
+    """The phone explicitly denied access. Further attempts need user action."""
+
+
+class Connection:
+    """Lifetime of a user's request, spanning one or more transport sessions."""
+    delays = (2, 4, 8, 15, 30, 30, 30, 30)
+
+    def __init__(self, address, notify, routed, allowed):
+        self.address, self.notify, self.routed = address, notify, routed
+        self.allowed = allowed
+        self.awake = threading.Event()
+        self.awake.set()
+        self.cancelled = threading.Event()
+        self.dead = threading.Event()
+        self.session = None
+        self.retrying = False
+
+    def snapshot(self):
+        session = self.session
+        if self.dead.is_set() or self.cancelled.is_set():
+            return {}
+        info = {'address': self.address, 'state': 'retry'}
+        if not self.retrying and session and session.bt and not session.bt.dead.is_set():
+            info['state'] = 'wifi' if session.bt.wifi else 'bluetooth'
+            stamp, sample = session.bt.sample
+            if time.monotonic() - stamp <= 30:
+                info['sample'] = list(sample)
+        return info
+
+    def open(self):
+        ended = threading.Event()
+
+        def event(message):
+            if message is None:
+                ended.set()
+            elif self.session is session and not self.cancelled.is_set():
+                self.notify(message)
+
+        session = Session(self.address, event, self.routed)
+        self.session = session
+        if self.cancelled.is_set():
+            raise ConnectionAbortedError()
+        session.start()
+        return session, ended
+
+    def start(self):
+        session, ended = self.open()
+        spawn(self.monitor, session, ended)
+
+    def monitor(self, session, ended):
+        failures = 0
+        try:
+            while not self.cancelled.is_set():
+                started = time.monotonic()
+                ended.wait()
+                if (session.intentional.is_set() and self.awake.is_set()) or self.cancelled.is_set():
+                    break
+                if time.monotonic() - started >= 60:
+                    failures = 0
+                self.retrying = True
+                self.notify('Связь потеряна · восстанавливаем подключение')
+                while failures < len(self.delays):
+                    if self.cancelled.wait(self.delays[failures]):
+                        return
+                    self.awake.wait()
+                    if self.cancelled.is_set():
+                        return
+                    failures += 1
+                    try:
+                        # Recheck pairing, adapter state and the original binding.
+                        if not self.allowed():
+                            return
+                        session, ended = self.open()
+                    except Rejected:
+                        return
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        continue
+                    if self.cancelled.is_set() or session.intentional.is_set():
+                        session.stop()
+                        return
+                    self.retrying = False
+                    self.notify('Подключение к телефону восстановлено')
+                    break
+                else:
+                    return
+        finally:
+            self.dead.set()
+            self.notify(None)
+
+    def prepare_sleep(self, sleeping):
+        if sleeping and not self.cancelled.is_set():
+            self.awake.clear()
+        else:
+            self.awake.set()
+
+    def stop(self):
+        self.cancelled.set()
+        self.awake.set()
+        if self.session:
+            self.session.stop()

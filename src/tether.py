@@ -263,3 +263,85 @@ def connect(address, manual=None):
                 raise RuntimeError("Сеть не появилась. " + hint)
         nmcli("connection", "up", "uuid", target)
     return phone["name"]
+
+
+STATUS_PATH = '/ru/altlinux/PhoneLink/Status'
+STATUS_IFACE = 'ru.altlinux.PhoneLink.Status'
+
+
+def still_selected(address, target):
+    if bindings().get(address) != target:
+        return False
+    try:
+        tree = objects(Gio.bus_get_sync(Gio.BusType.SYSTEM, None))
+    except GLib.Error as error:
+        raise RuntimeError('BlueZ ещё не готов') from error
+    if not any(ifaces.get(ADAPTER, {}).get('Powered') for ifaces in tree.values()):
+        raise RuntimeError('Ожидаем включения Bluetooth')
+    return any(p['address'] == address for p in paired(tree, {address: target}))
+
+
+def live_status():
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        raw, = bus.call_sync('ru.altlinux.PhoneLink', STATUS_PATH, STATUS_IFACE, 'Read',
+                             None, GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NO_AUTO_START,
+                             800, None).unpack()
+        return json.loads(raw)
+    except (GLib.Error, ValueError):
+        return {}
+
+
+def query_status(address):
+    try:
+        result = subprocess.run([sys.executable, '-I', str(Path(__file__).with_name('wake.py')),
+                                 '--status', address], capture_output=True, timeout=5)
+        if not result.returncode and len(result.stdout) == 2:
+            return list(result.stdout)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
+def decorate(phone, state, sample):
+    details = []
+    if len(sample) == 2:
+        battery, signal = sample
+        if 0 <= battery <= 100:
+            phone['battery'] = battery
+            details.append(f'Заряд {battery}%')
+        if 0 <= signal <= 4:
+            phone['signal'] = signal
+            details.append(f'Сигнал {signal}/4')
+    suffix = {'retry': 'Восстановление…', 'wifi': 'Wi-Fi', 'bluetooth': 'Bluetooth'}.get(state)
+    if suffix:
+        phone['state'] = state
+    if suffix or details:
+        title = phone['name'][:24]
+        if suffix:
+            title += ' · ' + suffix
+        phone['label'] = title
+        if details:
+            phone['details'] = '   '.join(details)
+
+
+def menu_phones(option):
+    from concurrent.futures import ThreadPoolExecutor
+    items = phones(option == '--scan')
+    status = live_status()
+    active = status.get('address')
+    if active and not any(p['address'] == active for p in items):
+        # Even with the radio powered off the user must be able to cancel retries.
+        items.insert(0, dict(address=active, name='Android', connected=False,
+                             profile=bindings().get(active), label='Android'))
+    idle = []
+    for phone in items:
+        if phone['address'] == active:
+            decorate(phone, status.get('state'), status.get('sample', []))
+        elif phone['profile'] in (SYSTEM, RELAY) and option != '--phones':
+            idle.append(phone)
+    if idle:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for phone, sample in zip(idle, pool.map(query_status, [p['address'] for p in idle])):
+                decorate(phone, None, sample)
+    return items

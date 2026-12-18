@@ -88,6 +88,7 @@ public class Setup extends Activity {
         internet.setText("Разрешить выбранному ПК мобильный интернет через Bluetooth, включая время до ввода PIN");
         internet.setChecked(saved != null && saved.equals(Boot.settings(this).getString("internet", null)));
         panel.addView(internet);
+        text("Этот ПК сможет видеть заряд и уровень сотового сигнала в меню сети. После обрыва он может автоматически восстановить подключение.", 15);
         CheckBox wifi = new CheckBox(this);
         wifi.setText("Ускорять через локальную точку Wi-Fi (может отключить Wi-Fi телефона)");
         wifi.setChecked(Boot.settings(this).getBoolean("wifi", false));

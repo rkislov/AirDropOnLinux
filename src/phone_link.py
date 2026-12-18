@@ -73,6 +73,12 @@ class PhoneLink(Gtk.Application):
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        bus = self.get_dbus_connection()
+        if bus:
+            info = Gio.DBusNodeInfo.new_for_xml(
+                '<node><interface name="ru.altlinux.PhoneLink.Status"><method name="Read">'
+                '<arg type="s" direction="out"/></method></interface></node>')
+            self.status_id = bus.register_object(tether.STATUS_PATH, info.interfaces[0], self.read_status)
         if self.watch:
             self.hold()
         show = Gio.SimpleAction.new("show", None)
@@ -82,9 +88,21 @@ class PhoneLink(Gtk.Application):
         modem.connect("activate", lambda _, value: self.start_tether(value.get_string()))
         self.add_action(modem)
         try:
+            self.system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self.sleep_signal = self.system_bus.signal_subscribe(
+                "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+                "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.prepare_sleep)
             self.monitor = NearbyPhones(self.nearby_changed)
         except GLib.Error as error:
             print(error, file=sys.stderr)
+
+    def prepare_sleep(self, bus, sender, path, interface, signal, parameters):
+        if self.internet:
+            self.internet.prepare_sleep(parameters.unpack()[0])
+
+    def read_status(self, bus, sender, path, interface, method, parameters, invocation):
+        data = self.internet.snapshot() if self.internet else {}
+        invocation.return_value(GLib.Variant('(s)', (json.dumps(data),)))
 
     def notify_user(self, key, title, body=""):
         notice = Gio.Notification.new(title)
@@ -174,12 +192,12 @@ class PhoneLink(Gtk.Application):
 
         def finished(name, error):
             self.connecting = False
-            if isinstance(name, relay.Session):
+            if isinstance(name, relay.Connection):
                 self.internet = name
                 self.notify_user("modem", "Интернет телефона · Bluetooth",
                                  ("Вся система" if name.routed else "SOCKS5 127.0.0.1:10861") +
                                  " · повторное нажатие отключит канал")
-                if name.bt.dead.is_set():
+                if name.dead.is_set():
                     changed(name, None)
                 return
             self.notify_user("modem", "Ошибка подключения" if error else "Модем подключён",
@@ -208,8 +226,9 @@ class PhoneLink(Gtk.Application):
                 raise RuntimeError("Сначала отключите другой телефон.")
             if not any(p["address"] == address for p in tether.phones()):
                 raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
-            session = relay.Session(address, lambda msg: GLib.idle_add(changed, session, msg),
-                                    routed=target == tether.SYSTEM)
+            session = relay.Connection(address, lambda msg: GLib.idle_add(changed, session, msg),
+                                       routed=target == tether.SYSTEM,
+                                       allowed=lambda: tether.still_selected(address, target))
             session.start()
             return session
 
@@ -299,7 +318,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.6.3 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.6.5 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -724,9 +743,9 @@ if __name__ == "__main__":
         except (GLib.Error, OSError, RuntimeError) as error:
             sys.exit(str(error))
         sys.exit(0)
-    if sys.argv[1:] in (["--phones"], ["--scan"]):
+    if sys.argv[1:] in (["--phones"], ["--scan"], ["--refresh"]):
         try:
-            print(json.dumps(tether.phones(sys.argv[1] == "--scan")))
+            print(json.dumps(tether.menu_phones(sys.argv[1])))
         except (GLib.Error, OSError, RuntimeError) as error:
             print(error, file=sys.stderr)
             print("[]")

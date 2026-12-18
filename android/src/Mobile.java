@@ -15,14 +15,24 @@ final class Mobile implements Closeable {
     private final ConnectivityManager manager;
     private final CountDownLatch ready = new CountDownLatch(1);
     private volatile Network cellular;
-    private Handover handover;
+    private volatile Handover handover;
     private volatile boolean closed;
     private volatile ServerSocket listener;
     private volatile Socket fast;
     private volatile WifiManager.LocalOnlyHotspotReservation hotspot;
     private final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) { cellular = network; ready.countDown(); }
-        @Override public void onLost(Network network) { if (network.equals(cellular)) cellular = null; }
+        @Override public void onLost(Network network) {
+            if (!network.equals(cellular)) return;
+            cellular = null;
+            // Keep short modem transitions local. On prolonged loss let the PC
+            // remove stale routes and retry with a fresh cellular request.
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                Handover active = handover;
+                if (!closed && cellular == null && active != null)
+                    new Thread(active::close, "PhoneLink-mobile-lost").start();
+            }, 10000);
+        }
         @Override public void onUnavailable() { ready.countDown(); }
     };
 
@@ -54,6 +64,7 @@ final class Mobile implements Closeable {
         Wire radio = new Wire(client, input, output, null);
         if (seamless) handover = new Handover(radio);
         Relay bt = new Relay(seamless ? handover : radio, this::connect, this::datagram);
+        bt.status = () -> PhoneStatus.read(context);
         if (Boot.settings(context).getBoolean("wifi", false)) startWifi(bt);
         bt.serve();
     }
