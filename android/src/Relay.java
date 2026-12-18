@@ -9,9 +9,11 @@ import java.util.concurrent.*;
 import javax.crypto.Cipher;
 import javax.crypto.spec.*;
 
-/** Multiplex TCP streams on a bonded RFCOMM link or its authenticated Wi-Fi companion. */
+/** Multiplex TCP streams and connected UDP sockets on a bonded RFCOMM link or its authenticated Wi-Fi companion. */
 final class Relay implements Closeable {
     interface Dialer { Socket connect(String host, int port) throws IOException; }
+    interface UdpDialer { DatagramSocket connect(String host, int port) throws IOException; }
+    private final UdpDialer udp;
     private final DataInputStream input;
     private final DataOutputStream output;
     private final Closeable link;
@@ -19,15 +21,16 @@ final class Relay implements Closeable {
     private final byte[] key;
     private long sent, received;
     private final ConcurrentMap<Integer,Stream> streams = new ConcurrentHashMap<>();
-    private final ExecutorService pool = new ThreadPoolExecutor(0, 48, 30, TimeUnit.SECONDS,
+    private final ExecutorService pool = new ThreadPoolExecutor(0, 144, 30, TimeUnit.SECONDS,
         new SynchronousQueue<>());
     private volatile boolean closed;
 
-    Relay(Closeable link, InputStream in, OutputStream out, Dialer dialer, byte[] key) {
+    Relay(Closeable link, InputStream in, OutputStream out, Dialer dialer, UdpDialer udp, byte[] key) {
         this.link = link;
         this.input = new DataInputStream(in);
         this.output = new DataOutputStream(out);
         this.dialer = dialer;
+        this.udp = udp;
         this.key = key;
     }
 
@@ -63,12 +66,15 @@ final class Relay implements Closeable {
                 byte[] body = new byte[frame.remaining()];
                 frame.get(body);
                 Stream stream = streams.get(id);
-                if (op == 'O') {
+                if (op == 'O' || op == 'U') {
                     if (stream != null || id <= 0 || body.length < 3 || body.length > 255) throw new IOException();
-                    if (streams.size() >= 24) { send('X', id, body, 0); continue; }
+                    if (streams.size() >= 64) { send('X', id, body, 0); continue; }
                     Stream s = new Stream(id);
                     streams.put(id, s);
-                    pool.execute(() -> s.open(body));
+                    pool.execute(() -> {
+                        if (op == 'U') s.datagrams(body);
+                        else s.open(body);
+                    });
                 } else if (op == 'X') {
                     if (stream != null) stream.close();
                 } else if (op == 'D') {
@@ -97,7 +103,7 @@ final class Relay implements Closeable {
     private final class Stream {
         final int id;
         final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(64);
-        volatile Socket remote;
+        volatile Closeable remote;
         Stream(int id) { this.id = id; }
 
         void close() {
@@ -111,6 +117,34 @@ final class Relay implements Closeable {
             if (!streams.remove(id, this)) return;
             close();
             try { send('X', id, new byte[0], 0); } catch (IOException error) { Relay.this.close(); }
+        }
+
+        void datagrams(byte[] request) {
+            String host = new String(request, 2, request.length - 2, StandardCharsets.US_ASCII);
+            int port = ByteBuffer.wrap(request).getShort() & 65535;
+            try (DatagramSocket socket = udp.connect(host, port)) {
+                remote = socket;
+                if (closed || streams.get(id) != this) return;
+                socket.setSoTimeout(65000);
+                send('A', id, request, 0);
+                pool.execute(() -> {
+                    try {
+                        while (true) {
+                            byte[] data = queue.take();
+                            if (data.length == 0) break;
+                            socket.send(new DatagramPacket(data, data.length, socket.getRemoteSocketAddress()));
+                        }
+                    } catch (IOException | InterruptedException ignored) {
+                    } finally { finish(); }
+                });
+                byte[] data = new byte[16385];
+                while (true) {
+                    DatagramPacket packet = new DatagramPacket(data, data.length);
+                    socket.receive(packet);
+                    if (packet.getLength() <= 16384) send('D', id, data, packet.getLength());
+                }
+            } catch (IOException | RuntimeException ignored) {
+            } finally { finish(); }
         }
 
         void open(byte[] request) {

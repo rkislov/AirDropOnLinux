@@ -31,6 +31,31 @@ def harness(wifi=False):
                 java.wait(timeout=5)
 
 
+def datagrams():
+    client, proxy = socket.socketpair()
+    with client, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as echo_udp:
+        echo_udp.bind(('127.0.0.1', port))
+        for sock in (client, udp, echo_udp):
+            sock.settimeout(4)
+        channel = session.fast or session.bt
+        relay.spawn(channel.client, proxy, True)
+        client.sendall(bytes([5, 1, 0]))
+        assert relay.read(client, 2) == bytes([5, 0])
+        client.sendall(bytes([5, 3, 0, 1]) + bytes(6))
+        reply = relay.read(client, 10)
+        assert reply[:8] == bytes([5, 0, 0, 1, 127, 0, 0, 1])
+        target = ('127.0.0.1', int.from_bytes(reply[-2:], 'big'))
+        header = bytes([0, 0, 0, 1, 127, 0, 0, 1]) + struct.pack('!H', port)
+        for size in (32, 1232, 4128):
+            msg = os.urandom(size)
+            udp.sendto(header + msg, target)
+            received, sender = echo_udp.recvfrom(8192)
+            assert received == msg
+            echo_udp.sendto(msg, sender)
+            assert udp.recv(8192) == header + msg
+
+
 def roundtrip(size):
     client, proxy = socket.socketpair()
     with client:
@@ -57,6 +82,7 @@ with tempfile.TemporaryDirectory() as classes, socketserver.ThreadingTCPServer((
         relay.spawn(session.bt.listen)
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             list(pool.map(roundtrip, [8]*4))
+        datagrams()
         with harness(True) as fast:
             offer = bytes([192,168,10,1,1,1]) + bytes(32) + b'\x00\x04test\x00\x08password'
             with patch('relay.local_wifi', return_value=contextlib.nullcontext('wifi')), \
@@ -69,6 +95,7 @@ with tempfile.TemporaryDirectory() as classes, socketserver.ThreadingTCPServer((
                 assert session.fast
                 roundtrip(32)
                 assert next(session.fast.ids) == 2
+                datagrams()
                 session.fast.stop()
                 for _ in range(100):
                     if not session.fast:
@@ -84,4 +111,4 @@ with tempfile.TemporaryDirectory() as classes, socketserver.ThreadingTCPServer((
                 pass
         session.stop()
     echo.shutdown()
-print('Bluetooth multiplex, encrypted Wi-Fi, fallback, bad key OK')
+print('TCP and UDP multiplex, encrypted Wi-Fi, fallback, bad key OK')

@@ -3,6 +3,7 @@ import contextlib
 import ipaddress
 import itertools
 import queue
+import select
 import socket
 import struct
 import threading
@@ -38,7 +39,8 @@ def destination(client):
         client.sendall(b'\x05\xff')
         raise ValueError()
     client.sendall(b'\x05\x00')
-    if read(client, 3) != b'\x05\x01\x00':
+    version, cmd, reserved = read(client, 3)
+    if version != 5 or cmd not in (1, 3) or reserved:
         raise ValueError()
     kind = read(client, 1)[0]
     if kind == 3:
@@ -49,7 +51,8 @@ def destination(client):
         host = str(ipaddress.ip_address(read(client, 4 if kind == 1 else 16))).encode()
     else:
         raise ValueError()
-    return read(client, 2) + host
+    port = read(client, 2)
+    return port + host if cmd == 1 else None
 
 
 class Channel:
@@ -129,7 +132,65 @@ class Channel:
             with contextlib.suppress(OSError):
                 self.send(b'X', ident)
 
-    def client(self, client):
+    def associate(self, control):
+        # One SOCKS5 UDP association may carry several remote endpoints.
+        flows = {}
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.bind(('127.0.0.1', 0))
+            control.sendall(bytes([5, 0, 0, 1, 127, 0, 0, 1]) + struct.pack('!H', udp.getsockname()[1]))
+            peer = None
+            try:
+                while not self.dead.is_set():
+                    ready, _, _ = select.select([control, udp], [], [], 1)
+                    if control in ready:
+                        return
+                    if not ready:
+                        continue
+                    data, sender = udp.recvfrom(16500)
+                    if sender[0] != '127.0.0.1' or (peer and sender != peer):
+                        continue
+                    if len(data) < 4 or data[:3] != bytes(3) or data[3] not in (1, 4):
+                        continue
+                    offset = 8 if data[3] == 1 else 20
+                    header, payload = data[:offset+2], data[offset+2:]
+                    if not payload or len(payload) > 16384:
+                        continue
+                    peer = sender
+                    ident = flows.get(header)
+                    if ident not in self.clients:
+                        if header not in flows and len(flows) >= 16:
+                            continue
+                        ident = next(self.ids)
+                        flows[header] = ident
+                        messages = queue.Queue(64)
+                        self.clients[ident] = messages
+                        host = str(ipaddress.ip_address(data[4:offset])).encode()
+                        self.send(b'U', ident, header[-2:] + host)
+                        spawn(self.replies, udp, peer, header, ident, messages)
+                    self.send(b'D', ident, payload)
+            finally:
+                for ident in flows.values():
+                    if self.clients.pop(ident, None) is not None:
+                        with contextlib.suppress(OSError):
+                            self.send(b'X', ident)
+
+    def replies(self, udp, peer, header, ident, messages):
+        try:
+            while ident in self.clients and not self.dead.is_set():
+                try:
+                    op, data = messages.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if op == b'X':
+                    return
+                if op == b'D':
+                    udp.sendto(header + data, peer)
+        except OSError:
+            pass
+        finally:
+            self.clients.pop(ident, None)
+
+    def client(self, client, routed=False):
         ident = next(self.ids)
         messages = queue.Queue(64)
         self.clients[ident] = messages
@@ -137,6 +198,12 @@ class Channel:
         try:
             client.settimeout(15)
             dest = destination(client)
+            if dest is None:
+                if not routed:
+                    raise ValueError()
+                active = True
+                self.associate(client)
+                return
             self.send(b'O', ident, dest)
             if messages.get(timeout=16)[0] != b'A':
                 raise ConnectionError()
@@ -242,12 +309,14 @@ def wifi_socket(iface, ip, port):
 
 
 class Session:
-    def __init__(self, address, notify):
+    def __init__(self, address, notify, routed=False):
+        self.routed = routed
+        self.route = None
         self.address, self.notify = address, notify
         self.fast = None
         self.bt = None
         self.listener = None
-        self.slots = threading.BoundedSemaphore(24)
+        self.slots = threading.BoundedSemaphore(64)
 
     def start(self):
         try:
@@ -256,12 +325,22 @@ class Session:
             self.bt = Channel(sock)
             sock.connect((self.address, port))
             sock.settimeout(25)
-            sock.sendall(b'INET1\n')
-            reply = read(sock, 1)
-            if reply != b'R':
+            sock.sendall(b'INET2\n' if self.routed else b'INET1\n')
+            try:
+                reply = read(sock, 1)
+            except OSError as error:
+                if self.routed:
+                    raise RuntimeError('Нет ответа. Проверьте Bluetooth и обновите APK до 0.6.2.') from error
+                raise
+            if reply not in ((b'4', b'6') if self.routed else (b'R',)):
                 raise RuntimeError('Проверьте мобильную сеть и разрешение интернета в Phone Link на Android.')
-            self.listener = socket.create_server(('127.0.0.1', PORT))
+            self.listener = socket.create_server(('127.0.0.1', 0 if self.routed else PORT))
             self.listener.settimeout(1)
+            if self.routed:
+                from routing import Route
+                self.route = Route()
+                self.route.start(self.listener.getsockname()[1], reply == b'6')
+                spawn(self.route.watch, self.stop)
         except Exception:
             self.stop()
             raise
@@ -316,11 +395,13 @@ class Session:
     def handle(self, client):
         try:
             channel = self.fast
-            (channel if channel and not channel.dead.is_set() else self.bt).client(client)
+            (channel if channel and not channel.dead.is_set() else self.bt).client(client, self.routed)
         finally:
             self.slots.release()
 
     def stop(self):
+        if self.route:
+            self.route.stop()
         if self.bt:
             self.bt.stop()
         if self.fast:

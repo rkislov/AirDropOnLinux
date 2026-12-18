@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.6.1
+Version: 0.6.2
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
@@ -9,6 +9,7 @@ BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-decl
 BuildRequires: rust rust-cargo libdbus-devel libgtk4-devel libadwaita-devel protobuf-compiler
 BuildRequires: meson gettext-tools libgtk4-gir libadwaita-gir blueprint-compiler
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon NetworkManager-bluetooth
+Requires: tun2socks >= 2.6.0
 Requires: python3-module-cryptography nautilus-python python3-module-pybluez
 Requires: polkit bluez usbmuxd hostapd libadwaita-gir
 
@@ -84,6 +85,9 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.2-alt0.1
+- Add NetworkManager TUN routing for TCP, UDP and DNS over Android.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.1-alt0.1
 - Relay TCP over paired Bluetooth with an optional local Wi-Fi link.
 

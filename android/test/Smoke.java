@@ -15,14 +15,14 @@ public class Smoke extends Instrumentation {
     @Override public void onStart() {
         Context ctx = getTargetContext();
         Bundle result = new Bundle();
-        if ("relay".equals(mode) || "wifi".equals(mode)) {
+        if ("system".equals(mode) || "relay".equals(mode) || "wifi".equals(mode)) {
             Boot.settings(ctx).edit().putBoolean("wifi", "wifi".equals(mode)).commit();
             // Emulator only. Substitute an adb-forwarded local socket for RFCOMM.
             try (android.net.LocalServerSocket server = new android.net.LocalServerSocket("phone-link-test");
                  android.net.LocalSocket socket = server.accept();
                  Mobile mobile = new Mobile(ctx)) {
                 if (socket.getPeerCredentials().getUid() != 2000) throw new java.io.IOException();
-                mobile.serve(socket, socket.getInputStream(), socket.getOutputStream());
+                mobile.serve(socket, socket.getInputStream(), socket.getOutputStream(), "system".equals(mode));
             } catch (Exception error) {
                 result.putString("end", error.toString());
             }

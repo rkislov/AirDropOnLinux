@@ -31,6 +31,10 @@ final class Mobile implements Closeable {
     }
 
     void serve(Closeable client, InputStream input, OutputStream output) throws IOException {
+        serve(client, input, output, false);
+    }
+
+    void serve(Closeable client, InputStream input, OutputStream output, boolean routed) throws IOException {
         NetworkRequest request = new NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
@@ -38,15 +42,24 @@ final class Mobile implements Closeable {
         try { ready.await(11, TimeUnit.SECONDS); }
         catch (InterruptedException stopped) { return; }
         if (cellular == null) { output.write('N'); return; }
-        Relay bt = new Relay(client, input, output, this::connect, null);
-        output.write('R');
+        Relay bt = new Relay(client, input, output, this::connect, this::datagram, null);
+        LinkProperties properties = manager.getLinkProperties(cellular);
+        boolean ipv6 = properties != null && properties.getRoutes().stream().anyMatch(
+            route -> route.isDefaultRoute() && route.getDestination().getAddress() instanceof Inet6Address);
+        output.write(routed ? (ipv6 ? '6' : '4') : 'R');
         if (Boot.settings(context).getBoolean("wifi", false)) startWifi(bt);
         bt.serve();
     }
 
-    private Socket connect(String host, int port) throws IOException {
-        Network network = cellular;
+    private List<InetAddress> destinations(Network network, String host, int port) throws IOException {
         if (closed || network == null || port == 0) throw new IOException();
+        // Virtual DNS peer on the TUN link. Use only DNS servers supplied by Android.
+        if (host.equals("198.18.42.1") && port == 53) {
+            LinkProperties properties = manager.getLinkProperties(network);
+            if (properties == null || properties.getDnsServers().isEmpty()) throw new IOException();
+            return properties.getDnsServers();
+        }
+        List<InetAddress> result = new ArrayList<>();
         for (InetAddress ip : network.getAllByName(host)) {
             if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress()
                     || ip.isSiteLocalAddress() || ip.isMulticastAddress()) continue;
@@ -54,6 +67,27 @@ final class Mobile implements Closeable {
             if (ip instanceof Inet6Address && (raw[0] & 0xfe) == 0xfc) continue;
             if (ip instanceof Inet4Address && ((raw[0] & 255) == 0 || (raw[0] & 255) >= 240
                     || (raw[0] == 100 && (raw[1] & 192) == 64))) continue;
+            result.add(ip);
+        }
+        return result;
+    }
+
+    private DatagramSocket datagram(String host, int port) throws IOException {
+        Network network = cellular;
+        for (InetAddress ip : destinations(network, host, port)) {
+            DatagramSocket socket = new DatagramSocket();
+            try {
+                network.bindSocket(socket);
+                socket.connect(new InetSocketAddress(ip, port));
+                return socket;
+            } catch (IOException failure) { socket.close(); }
+        }
+        throw new IOException();
+    }
+
+    private Socket connect(String host, int port) throws IOException {
+        Network network = cellular;
+        for (InetAddress ip : destinations(network, host, port)) {
             Socket socket = network.getSocketFactory().createSocket();
             try {
                 if (closed) throw new IOException();
@@ -113,7 +147,7 @@ final class Mobile implements Closeable {
                 server.close();
                 if (closed) return;
                 socket.setSoTimeout(20000);
-                new Relay(socket, socket.getInputStream(), socket.getOutputStream(), this::connect, key).serve();
+                new Relay(socket, socket.getInputStream(), socket.getOutputStream(), this::connect, this::datagram, key).serve();
             }
         } catch (IOException | RuntimeException unavailable) {
             // Wi-Fi is optional. Never tear down the Bluetooth channel here.

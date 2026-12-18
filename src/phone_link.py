@@ -166,7 +166,7 @@ class PhoneLink(Gtk.Application):
         if self.connecting:
             return
         if self.internet and self.internet.address == address:
-            self.internet.stop()
+            Thread(target=self.internet.stop, daemon=True).start()
             return
         self.connecting = True
         self.hold()
@@ -177,7 +177,8 @@ class PhoneLink(Gtk.Application):
             if isinstance(name, relay.Session):
                 self.internet = name
                 self.notify_user("modem", "Интернет телефона · Bluetooth",
-                                 "SOCKS5 127.0.0.1:10861 · повторное нажатие отключит канал")
+                                 ("Вся система" if name.routed else "SOCKS5 127.0.0.1:10861") +
+                                 " · повторное нажатие отключит канал")
                 if name.bt.dead.is_set():
                     changed(name, None)
                 return
@@ -193,20 +194,22 @@ class PhoneLink(Gtk.Application):
             if session is not self.internet:
                 return
             if message:
-                self.notify_user("modem", message, "SOCKS5 127.0.0.1:10861")
+                self.notify_user("modem", message, "Вся система" if session.routed else "SOCKS5 127.0.0.1:10861")
             else:
                 self.internet = None
                 self.notify_user("modem", "Интернет телефона отключён")
                 self.release()
 
         def connect():
-            if tether.bindings().get(address) != tether.RELAY:
+            target = tether.bindings().get(address)
+            if target not in (tether.RELAY, tether.SYSTEM):
                 return tether.connect(address, manual)
             if self.internet:
                 raise RuntimeError("Сначала отключите другой телефон.")
             if not any(p["address"] == address for p in tether.phones()):
                 raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
-            session = relay.Session(address, lambda msg: GLib.idle_add(changed, session, msg))
+            session = relay.Session(address, lambda msg: GLib.idle_add(changed, session, msg),
+                                    routed=target == tether.SYSTEM)
             session.start()
             return session
 
@@ -296,7 +299,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Для интернета без системного модема разрешите передачу данных в Phone Link на Android. В приложениях ПК укажите SOCKS5 127.0.0.1:10861 и DNS через прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.6.2 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. Повторный выбор телефона в меню сети отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -352,6 +355,7 @@ class PhoneLink(Gtk.Application):
             phones, profiles = result
             self.saved = {p["address"]: p["profile"] for p in phones}
             self.target.remove_all()
+            self.target.append(tether.SYSTEM, "Android · Интернет для всей системы (NetworkManager)")
             self.target.append(tether.RELAY, "Android · Интернет Bluetooth → Wi-Fi (SOCKS5)")
             self.target.append("pan", "Bluetooth-модем (PAN)")
             for p in profiles:

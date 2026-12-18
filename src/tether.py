@@ -19,6 +19,7 @@ ADAPTER = BLUEZ + ".Adapter1"
 NAP = "00001116-0000-1000-8000-00805f9b34fb"
 ANDROID = "android:"
 RELAY = "internet"
+SYSTEM = "system-internet"
 WAKE = "wake:"
 IPHONE_HELP = ("Разблокируйте iPhone, откройте «Настройки → Режим модема», "
                "включите «Разрешать другим» и оставьте экран открытым до подключения.")
@@ -75,7 +76,9 @@ def paired(tree, mapping):
         profile = mapping.get(address)
         connected = d.get("Connected", False)
         mode = "Wi-Fi" if profile else "Bluetooth"
-        if profile == RELAY:
+        if profile == SYSTEM:
+            mode = "Интернет · вся система"
+        elif profile == RELAY:
             mode = "Интернет · SOCKS5"
         elif profile and profile.startswith(ANDROID):
             mode = "Wi-Fi / Bluetooth"
@@ -221,7 +224,7 @@ def connect(address, manual=None):
     if not phone:
         raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
     target = phone["profile"]
-    if target == RELAY:
+    if target in (RELAY, SYSTEM):
         raise RuntimeError("Выберите интернет через Phone Link в меню сети.")
     if target and target.startswith(WAKE):
         return wake_android(phone, target[len(WAKE):], manual)
