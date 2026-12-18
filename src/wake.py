@@ -25,6 +25,8 @@ def request(address):
         reply = link.recv(1)
     if reply == b"S":
         return "started"
+    if reply == b"M":
+        return "manual"
     if reply == b"N":
         return "routine"
     if reply == b"B":

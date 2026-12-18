@@ -180,14 +180,16 @@ def request_hotspot(address):
                                 timeout=28, capture_output=True, text=True)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("Нет ответа от приёмника Android. Проверьте Bluetooth.") from error
-    if result.returncode or result.stdout.strip() not in ("started", "routine"):
+    if result.returncode or result.stdout.strip() not in ("started", "routine", "manual"):
         raise RuntimeError(result.stderr.strip() or "Нет подтверждения от Android.")
     return result.stdout.strip()
 
 
-def wake_android(phone, target):
+def wake_android(phone, target, manual=None):
     if not available(target):
         response = request_hotspot(phone["address"])
+        if response == "manual" and manual:
+            manual()
         for second in range(35):
             if second in (2, 9, 18, 28):
                 try:
@@ -198,6 +200,8 @@ def wake_android(phone, target):
             if available(target):
                 break
         else:
+            if response == "manual":
+                raise RuntimeError("Android не подтвердил запуск. Включите точку доступа на телефоне.")
             if response == "routine":
                 raise RuntimeError("Команда доставлена, сеть не появилась. Проверьте сценарий "
                                    "PL_HOTSPOT_ON и его работу при заблокированном экране.")
@@ -206,7 +210,7 @@ def wake_android(phone, target):
     return phone["name"] + " · Wi-Fi"
 
 
-def connect(address):
+def connect(address, manual=None):
     try:
         phone = next((p for p in phones() if p["address"] == address), None)
     except GLib.Error as error:
@@ -215,7 +219,7 @@ def connect(address):
         raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
     target = phone["profile"]
     if target and target.startswith(WAKE):
-        return wake_android(phone, target[len(WAKE):])
+        return wake_android(phone, target[len(WAKE):], manual)
     if target and target.startswith(ANDROID):
         return android_connect(phone, target[len(ANDROID):])
     if not target:

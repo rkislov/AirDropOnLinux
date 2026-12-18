@@ -4,24 +4,37 @@ import android.app.*;
 import android.content.Context;
 import android.os.*;
 
-// For disposable emulators only. May enable tethering if the OS permits it.
+// For disposable emulators only. The test address is not a bond and cannot authorize a client.
 public class Smoke extends Instrumentation {
-    @Override public void onCreate(Bundle args) { start(); }
+    private String mode;
+    @Override public void onCreate(Bundle args) {
+        mode = args.getString("mode", "probe");
+        start();
+    }
 
     @Override public void onStart() {
         Context ctx = getTargetContext();
         Bundle result = new Bundle();
+        if ("arm".equals(mode) || "forget".equals(mode)) {
+            boolean armed = "arm".equals(mode);
+            Boot.settings(ctx).edit().putString("peer", armed ? "02:00:00:00:01:02" : null).commit();
+            result.putBoolean("selected", Boot.selected(ctx) != null);
+            finish(Activity.RESULT_OK, result);
+            return;
+        }
+        KeyguardManager keyguard = ctx.getSystemService(KeyguardManager.class);
         result.putBoolean("interactive", ctx.getSystemService(PowerManager.class).isInteractive());
-        result.putBoolean("secure", ctx.getSystemService(KeyguardManager.class).isDeviceSecure());
-        result.putBoolean("device_locked", ctx.getSystemService(KeyguardManager.class).isDeviceLocked());
-        result.putBoolean("locked", ctx.getSystemService(KeyguardManager.class).isKeyguardLocked());
-        for (int i=0; i<30 && !Bridge.permitted(); i++) SystemClock.sleep(100);
-        result.putBoolean("granted", Bridge.permitted());
-        result.putBoolean("direct", Receiver.direct(ctx));
-        int reply = Receiver.direct(ctx) ? Receiver.activate(ctx) : 'D';
+        result.putBoolean("secure", keyguard.isDeviceSecure());
+        result.putBoolean("locked", keyguard.isDeviceLocked());
+        int reply = Receiver.activate(ctx);
         result.putString("reply", Character.toString((char) reply));
-        boolean started = reply == 'S';
-        result.putBoolean("started", started);
-        finish(started ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+        SystemClock.sleep(500);
+        boolean found = false;
+        for (android.service.notification.StatusBarNotification item :
+                ctx.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (item.getId() == 2 && item.getNotification().contentIntent != null) found = true;
+        }
+        result.putBoolean("manual_notification", found);
+        finish(reply == 'S' || (reply == 'M' && found) ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
     }
 }

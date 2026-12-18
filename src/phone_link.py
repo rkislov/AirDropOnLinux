@@ -173,7 +173,11 @@ class PhoneLink(Gtk.Application):
                              error or name)
             self.release()
 
-        background(lambda: tether.connect(address), finished)
+        def manual():
+            GLib.idle_add(self.notify_user, "modem", "Нужно включить точку на Android",
+                          "Откройте уведомление Phone Link на телефоне. Ждём сеть 35 секунд.")
+
+        background(lambda: tether.connect(address, manual), finished)
 
     def do_activate(self):
         if self.request:
@@ -259,7 +263,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». Для запуска без сценариев разрешите доступ к Shizuku в приложении на телефоне."), False, False, 0)
+        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». Приём команд возобновляется после перезагрузки. Если Android не разрешит включить раздачу, откройте уведомление на телефоне."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))

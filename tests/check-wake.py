@@ -1,5 +1,5 @@
 """ALT p11, no radio required."""
-from unittest.mock import patch, call
+from unittest.mock import patch, call, Mock
 import unittest
 import tether
 import wake
@@ -24,6 +24,21 @@ class Wake(unittest.TestCase):
         self.assertEqual(self.nmcli.call_args_list, [
             call("device", "wifi", "rescan"), call("connection", "up", "uuid", "wifi-uuid")])
         self.pan.assert_not_called()
+
+    def test_manual_fallback(self):
+        manual = Mock()
+        self.request_hotspot.return_value = "manual"
+        self.available.side_effect = [False, True]
+        tether.connect(ADDRESS, manual)
+        manual.assert_called_once_with()
+        self.nmcli.assert_called_once_with("connection", "up", "uuid", "wifi-uuid")
+
+    def test_manual_timeout(self):
+        self.request_hotspot.return_value = "manual"
+        self.available.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "не подтвердил"):
+            tether.connect(ADDRESS)
+        self.assertTrue(all(c.args[0] == "device" for c in self.nmcli.call_args_list))
 
     def test_existing(self):
         self.available.return_value = True
@@ -50,7 +65,7 @@ class Wake(unittest.TestCase):
         link = factory.return_value.__enter__.return_value
         service = dict(protocol="RFCOMM", host=ADDRESS, port=7)
         find.return_value = [service]
-        for reply, result in ((b"N", "routine"), (b"S", "started")):
+        for reply, result in ((b"N", "routine"), (b"S", "started"), (b"M", "manual")):
             link.recv.return_value = reply
             self.assertEqual(wake.request(ADDRESS), result)
             find.assert_called_with(address=ADDRESS, uuid=wake.SERVICE)

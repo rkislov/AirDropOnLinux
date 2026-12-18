@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.altlinux.phonewake" android:versionCode="4" android:versionName="0.6.0-experimental.4">
+    package="ru.altlinux.phonewake" android:versionCode="5" android:versionName="0.6.0-experimental.5">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36"/>
     <uses-feature android:name="android.hardware.bluetooth" android:required="true"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -7,19 +7,22 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:label="Phone Link Модем" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
-        <provider android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="ru.altlinux.phonewake.shizuku" android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <activity android:name=".Setup" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".Receiver" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+        <receiver android:name=".Boot" android:directBootAware="true" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <service android:name=".Receiver" android:directBootAware="true" android:exported="false" android:foregroundServiceType="connectedDevice"/>
     </application>
 </manifest>
