@@ -12,17 +12,16 @@ public class Smoke extends Instrumentation {
         Context ctx = getTargetContext();
         Bundle result = new Bundle();
         result.putBoolean("interactive", ctx.getSystemService(PowerManager.class).isInteractive());
+        result.putBoolean("secure", ctx.getSystemService(KeyguardManager.class).isDeviceSecure());
+        result.putBoolean("device_locked", ctx.getSystemService(KeyguardManager.class).isDeviceLocked());
         result.putBoolean("locked", ctx.getSystemService(KeyguardManager.class).isKeyguardLocked());
-        result.putBoolean("system_started", Build.VERSION.SDK_INT >= 36 && Receiver.SystemHotspot.start(ctx));
-        result.putBoolean("posted", Receiver.trigger(ctx));
-        SystemClock.sleep(500);
-        boolean found = false;
-        for (android.service.notification.StatusBarNotification item :
-                ctx.getSystemService(NotificationManager.class).getActiveNotifications()) {
-            if ("PL_HOTSPOT_ON".equals(item.getNotification().extras.getString(Notification.EXTRA_TEXT)))
-                found = true;
-        }
-        result.putBoolean("notification_active", found);
-        finish(found ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+        for (int i=0; i<30 && !Bridge.permitted(); i++) SystemClock.sleep(100);
+        result.putBoolean("granted", Bridge.permitted());
+        result.putBoolean("direct", Receiver.direct(ctx));
+        int reply = Receiver.direct(ctx) ? Receiver.activate(ctx) : 'D';
+        result.putString("reply", Character.toString((char) reply));
+        boolean started = reply == 'S';
+        result.putBoolean("started", started);
+        finish(started ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
     }
 }

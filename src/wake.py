@@ -27,6 +27,10 @@ def request(address):
         return "started"
     if reply == b"N":
         return "routine"
+    if reply == b"B":
+        raise RuntimeError("Запустите Shizuku на телефоне и разрешите доступ Phone Link.")
+    if reply == b"F":
+        raise RuntimeError("Android не подтвердил запуск. Проверьте ограничения раздачи и Shizuku.")
     if reply == b"D":
         raise RuntimeError("Android отклонил запрос. Проверьте выбранный ПК и разрешения.")
     raise RuntimeError("Приёмник Android не подтвердил команду.")

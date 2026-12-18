@@ -62,14 +62,47 @@ public class Setup extends Activity {
             button("Разрешить Bluetooth и уведомления", () -> requestPermissions(missing.toArray(new String[0]), 1));
             return;
         }
+        text("Запуск без сценариев", 20);
+        text("Shizuku 13+ через отладку даёт приложению расширенные системные права. После перезагрузки запустите Shizuku снова. На Android 12–15 поддержка экспериментальная.", 15);
+        TextView state = text(Receiver.direct(this) ? (Bridge.permitted()
+            ? "Shizuku · доступ разрешён" : "Shizuku · ожидаем разрешение или запуск")
+            : "Обычный режим · системный API или уведомление", 15);
+        button("Использовать Shizuku", () -> {
+            try {
+                if (!rikka.shizuku.Shizuku.pingBinder() || rikka.shizuku.Shizuku.getVersion() < 13 ||
+                        rikka.shizuku.Shizuku.getUid() != 2000) {
+                    state.setText("Запустите Shizuku 13+ через отладку и откройте приложение заново.");
+                    return;
+                }
+                getSharedPreferences("mode", MODE_PRIVATE).edit().putBoolean("direct", true).apply();
+                if (Bridge.permitted()) state.setText("Shizuku · доступ разрешён");
+                else rikka.shizuku.Shizuku.requestPermission(4);
+            } catch (RuntimeException error) {
+                state.setText("Не удалось запросить доступ к Shizuku.");
+            }
+        });
+        button("Проверить запуск точки сейчас", () -> {
+            if (!Receiver.direct(this)) {
+                state.setText("Сначала выберите Shizuku.");
+                return;
+            }
+            state.setText("Запрашиваем включение точки доступа…");
+            new Thread(() -> {
+                boolean started = Bridge.start(this);
+                runOnUiThread(() -> state.setText(started
+                    ? "Android подтвердил запуск. Выключите точку после проверки."
+                    : "Запуск не подтверждён. Проверьте Shizuku и ограничения раздачи."));
+            }).start();
+        });
+        button("Вернуть обычный режим", () -> {
+            getSharedPreferences("mode", MODE_PRIVATE).edit().putBoolean("direct", false).apply();
+            state.setText("Обычный режим. Отозвать разрешение можно в Shizuku.");
+        });
         BluetoothAdapter adapter = getSystemService(BluetoothManager.class).getAdapter();
         if (adapter == null || !adapter.isEnabled() || adapter.getBondedDevices().isEmpty()) {
             text("Включите Bluetooth, выполните сопряжение в настройках и вернитесь сюда.", 16);
             return;
         }
-        text("На Android 16 и новее приёмник пробует системный запуск. Если он недоступен, настройте сценарий телефона на уведомление PL_HOTSPOT_ON от этого приложения. Действие — включить мобильную точку доступа.", 15);
-        button("Проверить сценарий сейчас", () -> status.setText(Receiver.trigger(this)
-            ? "Проверьте, включилась ли точка доступа." : "Разрешите уведомления приложения."));
         text("Выберите доверенный ПК", 19);
         for (BluetoothDevice device : adapter.getBondedDevices()) {
             String address = device.getAddress();

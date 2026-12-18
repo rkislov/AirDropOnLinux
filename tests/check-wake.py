@@ -56,7 +56,7 @@ class Wake(unittest.TestCase):
             find.assert_called_with(address=ADDRESS, uuid=wake.SERVICE)
             link.connect.assert_called_with((ADDRESS, 7))
             link.sendall.assert_called_with(b"PL1:HOTSPOT\n")
-        for reply in (b"D", b"", b"?"):
+        for reply in (b"D", b"B", b"F", b"", b"?"):
             link.recv.return_value = reply
             with self.assertRaises(RuntimeError):
                 wake.request(ADDRESS)

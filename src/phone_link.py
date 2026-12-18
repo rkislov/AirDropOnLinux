@@ -259,7 +259,7 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». При ограничениях Android настройте сценарий PL_HOTSPOT_ON."), False, False, 0)
+        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». Для запуска без сценариев разрешите доступ к Shizuku в приложении на телефоне."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))

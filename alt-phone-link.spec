@@ -1,6 +1,6 @@
 Name: alt-phone-link
 Version: 0.6.0
-Release: alt0.3
+Release: alt0.4
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and GPL-3.0-or-later
 Group: Networking/Other
@@ -84,6 +84,9 @@ fi
 %_datadir/locale/*/LC_MESSAGES/packet.mo
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.0-alt0.4
+- Handle direct hotspot activation results from the Android receiver.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.6.0-alt0.3
 - Request Android hotspot activation over paired RFCOMM before joining saved Wi-Fi.
 

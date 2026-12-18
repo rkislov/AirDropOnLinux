@@ -36,6 +36,19 @@ public class Receiver extends Service {
         return true;
     }
 
+    static boolean direct(Context context) {
+        return context.getSharedPreferences("mode", MODE_PRIVATE).getBoolean("direct", false);
+    }
+
+    static int activate(Context context) {
+        if (direct(context)) {
+            if (!Bridge.permitted()) return 'B';
+            return Bridge.start(context) ? 'S' : 'F';
+        }
+        if (Build.VERSION.SDK_INT >= 36 && SystemHotspot.start(context)) return 'S';
+        return trigger(context) ? 'N' : 'D';
+    }
+
     private Notification notice(String text) {
         status = text;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, Setup.class), PendingIntent.FLAG_IMMUTABLE);
@@ -87,10 +100,7 @@ public class Receiver extends Service {
                     long now = SystemClock.elapsedRealtime();
                     if (address.equals(peer) && now - lastRequest >= 15000) {
                         lastRequest = now;
-                        if (Build.VERSION.SDK_INT >= 36 && SystemHotspot.start(this))
-                            reply = 'S';
-                        else if (address.equals(peer) && trigger(this))
-                            reply = 'N';
+                        reply = activate(this);
                     }
                     socket.getOutputStream().write(reply);
                     socket.getOutputStream().flush();
