@@ -7,7 +7,25 @@ icondir = $(prefix)/share/icons/hicolor/scalable/status
 install:
 	install -d "$(DESTDIR)$(libdir)" "$(DESTDIR)$(prefix)/bin" "$(DESTDIR)$(appdir)"
 	install -m 755 src/phone_link.py "$(DESTDIR)$(libdir)/phone_link.py"
-	install -m 644 src/airdrop.py src/network.py "$(DESTDIR)$(libdir)"
+	install -m 644 src/airdrop.py src/network.py src/integration.py "$(DESTDIR)$(libdir)"
 	ln -sfn "../lib/alt-phone-link/phone_link.py" "$(DESTDIR)$(prefix)/bin/alt-phone-link"
 	install -m 644 data/ru.altlinux.PhoneLink.desktop "$(DESTDIR)$(appdir)"
 	install -Dm 644 data/icons/phone-hotspot-symbolic.svg "$(DESTDIR)$(icondir)/phone-hotspot-symbolic.svg"
+
+qtlib ?= /usr/lib64/qt6
+qmlpath = $(qtlib)/qml/ru/altlinux/phonelink
+gnomepath = $(prefix)/share/gnome-shell/extensions/phone-link@altlinux.ru
+plasmapath = $(prefix)/share/plasma/plasmoids/ru.altlinux.phonelink
+
+libphonelink.so: plasma/plugin.cpp
+	$(qtlib)/libexec/moc $$(pkg-config --cflags-only-I Qt6Quick) $< -o plugin.moc
+	$(CXX) $(CXXFLAGS) -std=c++17 -fPIC -shared -I. $< -o $@ $$(pkg-config --cflags --libs Qt6Quick)
+
+install: install-icons
+install-icons: libphonelink.so
+	install -Dm644 data/phone-link.desktop "$(DESTDIR)/etc/xdg/autostart/phone-link.desktop"
+	install -Dm644 data/gnome/* -t "$(DESTDIR)$(gnomepath)"
+	install -Dm644 data/plasma/metadata.json "$(DESTDIR)$(plasmapath)/metadata.json"
+	install -Dm644 data/plasma/contents/ui/main.qml "$(DESTDIR)$(plasmapath)/contents/ui/main.qml"
+	install -Dm644 plasma/qmldir "$(DESTDIR)$(qmlpath)/qmldir"
+	install -m755 libphonelink.so "$(DESTDIR)$(qmlpath)"

@@ -12,6 +12,7 @@ HOTSPOT_KEY = "org.altlinux.phone-link.hotspot"
 class Connection:
     name: str
     uuid: str
+    marked: bool = False
 
 
 def network_manager():
@@ -25,7 +26,9 @@ def wifi_profiles():
     client = network_manager()
     return sorted(
         (
-            Connection(profile.get_id(), profile.get_uuid())
+            Connection(profile.get_id(), profile.get_uuid(),
+                       bool((setting := profile.get_setting_by_name("user"))
+                            and setting.get_data(HOTSPOT_KEY) == "yes"))
             for profile in client.get_connections()
             if profile.get_connection_type() == "802-11-wireless" and not profile.get_unsaved()
         ),

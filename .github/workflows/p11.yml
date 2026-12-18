@@ -1,0 +1,31 @@
+name: ALT p11 RPM
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'codex/phone-link-03']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and install on ALT
+        run: |
+          docker run -d --name p11 -v /etc/ssl/certs/ca-certificates.crt:/tmp/ca.crt:ro alt:p11 sleep infinity
+          docker cp . p11:/build
+          docker exec p11 bash -ec '
+            sed -i "s|http://ftp.altlinux.org/pub/distributions/ALTLinux|https://mirror.yandex.ru/altlinux|g" /etc/apt/sources.list.d/alt.list
+            apt-get -o Acquire::https::CaInfo=/tmp/ca.crt update
+            apt-get -o Acquire::https::CaInfo=/tmp/ca.crt install -y ca-certificates curl git rpm-build rpm-build-python3 make gcc-c++ pkg-config rust rust-cargo libgtk4-devel libadwaita-devel libdbus-devel protobuf-compiler meson gettext-tools libgtk4-gir libadwaita-gir blueprint-compiler qt6-base-devel qt6-declarative-devel python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon bluez polkit usbmuxd
+            chown -R nobody /build'
+          docker exec -u nobody -w /build -e HOME=/build p11 bash packaging/rpm.sh
+          docker exec p11 bash -ec 'rpm -Uvh /build/dist/*x86_64.rpm && alt-phone-link --doctor'
+          docker cp p11:/build/dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alt-p11
+          path: dist/*.rpm

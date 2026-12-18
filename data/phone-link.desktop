@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Phone Link network icons
+OnlyShowIn=GNOME;
+Exec=/usr/bin/alt-phone-link --enable-icons
+NoDisplay=true

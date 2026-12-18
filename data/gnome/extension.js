@@ -1,0 +1,58 @@
+import GLib from 'gi://GLib';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const rings = 'phone-hotspot-symbolic';
+
+export default class PhoneLink extends Extension {
+    enable() {
+        this._panel = Main.panel.statusArea.quickSettings;
+        this._menu = this._panel.menu;
+        this._signal = this._menu.connect('open-state-changed', (_, open) => {
+            this._stop();
+            if (open) {
+                this._refresh();
+                this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+                    this._refresh();
+                    return GLib.SOURCE_CONTINUE;
+                });
+            }
+        });
+    }
+
+    _refresh(reset = false) {
+        const devices = this._panel._network?._wirelessToggle?._items;
+        if (!(devices instanceof Map))
+            return;
+        for (const device of devices.values()) {
+            if (!(device._networkItems instanceof Map))
+                continue;
+            const profiles = device._device?.get_available_connections() ?? [];
+            for (const [network, row] of device._networkItems) {
+                const icon = row._signalIcon;
+                if (!icon)
+                    continue;
+                const marked = !reset && profiles.some(profile =>
+                    profile.get_setting_by_name('user')?.get_data('org.altlinux.phone-link.hotspot') === 'yes' &&
+                    [...(network._accessPoints ?? [])].some(ap => ap.connection_valid(profile)));
+                if (marked && icon.icon_name !== rings)
+                    icon.icon_name = rings;
+                else if (!marked && icon.icon_name === rings)
+                    icon.icon_name = network.icon_name;
+            }
+        }
+    }
+
+    _stop() {
+        if (this._timer)
+            GLib.Source.remove(this._timer);
+        this._timer = 0;
+    }
+
+    disable() {
+        this._stop();
+        this._menu.disconnect(this._signal);
+        this._refresh(true);
+        this._menu = this._panel = null;
+    }
+}

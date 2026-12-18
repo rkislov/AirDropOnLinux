@@ -1,0 +1,7 @@
+{
+  "uuid": "phone-link@altlinux.ru",
+  "name": "Phone Link",
+  "description": "Show linked rings for saved phone hotspots in Quick Settings",
+  "shell-version": ["48"],
+  "version": 3
+}

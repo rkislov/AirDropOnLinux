@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 from pathlib import Path
-import shutil
+from integration import diagnostics, enable_icons
 import subprocess
 import sys
 from threading import Thread
@@ -60,6 +60,7 @@ class PhoneLink(Gtk.Application):
         self.window = Gtk.ApplicationWindow(application=self, title="Связь с телефоном")
         self.window.set_default_size(620, 420)
         self.window.connect("destroy", self.close_window)
+        self.window.connect("delete-event", self.hide_receiver)
         header = Gtk.HeaderBar(title="Связь с телефоном", show_close_button=True)
         self.window.set_titlebar(header)
 
@@ -79,7 +80,7 @@ class PhoneLink(Gtk.Application):
         self.wifi.connect("changed", lambda _: self.update_network_controls())
         self.network_status = label()
         internet.pack_start(self.network_status, False, False, 0)
-        internet.pack_start(label("Для значка требуются обновлённые пакеты GNOME Shell или Plasma NM. Режим модема включается на телефоне."), False, False, 0)
+        internet.pack_start(label("После установки пакета заново войдите в сеанс GNOME или KDE. Режим модема включается на телефоне."), False, False, 0)
 
         airdrop = self.page(tabs, "AirDrop")
         airdrop.pack_start(label("Для отправки на iPhone включите видимость AirDrop «Для всех на 10 минут». Некоторые Wi‑Fi-адаптеры отключают обычную сеть на время сеанса."), False, False, 0)
@@ -99,6 +100,8 @@ class PhoneLink(Gtk.Application):
         self.receivers.connect("changed", lambda _: self.update_airdrop_controls())
         self.airdrop_status = label()
         airdrop.pack_start(self.airdrop_status, False, False, 0)
+        self.keep_running = Gtk.CheckButton(label="При закрытии окна оставлять AirDrop включённым")
+        airdrop.pack_start(self.keep_running, False, False, 0)
         self.update_airdrop_controls()
 
         android = self.page(tabs, "Quick Share")
@@ -110,8 +113,33 @@ class PhoneLink(Gtk.Application):
         self.packet_status = label()
         android.pack_start(self.packet_status, False, False, 0)
 
+        checks = self.page(tabs, "Диагностика")
+        self.check_button = button("Проверить систему", self.check_system)
+        self.report = label("Проверка покажет состояние NetworkManager, Packet и отчёт owly doctor.")
+        self.report.set_selectable(True)
+        checks.pack_start(self.check_button, False, False, 0)
+        checks.pack_start(self.report, False, False, 0)
         self.update_network_controls()
         self.window.show_all()
+
+    def check_system(self, _):
+        self.check_button.set_sensitive(False)
+        self.report.set_text("Проверяем систему…")
+
+        def finished(report, error):
+            if self.window:
+                self.check_button.set_sensitive(True)
+                self.report.set_text(error or report)
+
+        background(diagnostics, finished)
+
+    def hide_receiver(self, *_):
+        if self.keep_running.get_active() and self.receiver_ready and not self.prompts:
+            self.window.hide()
+            self.send_notification("receiver", Gio.Notification.new(
+                "AirDrop включён. Для отключения откройте «Связь с телефоном»."))
+            return True
+        return False
 
     def page(self, tabs, title):
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -140,7 +168,7 @@ class PhoneLink(Gtk.Application):
             current = self.wifi.get_active_id()
             self.wifi.remove_all()
             for profile in profiles or []:
-                self.wifi.append(profile.uuid, profile.name)
+                self.wifi.append(profile.uuid, profile.name + ("  ·  модем" if profile.marked else ""))
             if current:
                 self.wifi.set_active_id(current)
             message = f"Список профилей недоступен. {error}" if error else ""
@@ -172,6 +200,7 @@ class PhoneLink(Gtk.Application):
                 message = f"Не удалось сохранить отметку. {error}"
             else:
                 message = "Сеть отмечена как режим модема." if enabled else "Отметка снята."
+                self.refresh_network()
             self.network_status.set_text(message)
             self.update_network_controls()
 
@@ -179,47 +208,10 @@ class PhoneLink(Gtk.Application):
 
     def open_packet(self, _):
         try:
-            desktop = Gio.DesktopAppInfo.new(f"{PACKET_ID}.desktop")
-            if desktop and desktop.launch([], None):
-                self.packet_status.set_text("")
-                return
+            Gio.Subprocess.new(["packet"], Gio.SubprocessFlags.NONE)
+            self.packet_status.set_text("")
         except GLib.Error as error:
             self.packet_status.set_text(str(error))
-            return
-        if shutil.which("flatpak"):
-            def launch():
-                subprocess.run(["flatpak", "info", PACKET_ID], check=True, capture_output=True, timeout=8)
-                Gio.Subprocess.new(["flatpak", "run", PACKET_ID], Gio.SubprocessFlags.NONE)
-
-            def done(_, error):
-                if self.window:
-                    self.packet_status.set_text(
-                        f"Установите Packet: flatpak install flathub {PACKET_ID}" if error else ""
-                    )
-
-            background(launch, done)
-        else:
-            self.packet_status.set_text("Установите Packet, чтобы пользоваться Quick Share.")
-
-    @staticmethod
-    def packet_paths(files):
-        if not shutil.which("flatpak"):
-            return files
-        installed = subprocess.run(
-            ["flatpak", "info", PACKET_ID], capture_output=True, timeout=8,
-        )
-        if installed.returncode:
-            return files
-        paths = []
-        for filename in files:
-            export = subprocess.run(
-                ["flatpak", "document-export", "--transient", "--allow-read", f"--app={PACKET_ID}", "--", filename],
-                capture_output=True, text=True, timeout=8,
-            )
-            if export.returncode:
-                raise RuntimeError(export.stderr.strip() or "Не удалось открыть выбранный файл для Packet.")
-            paths.append(export.stdout.removesuffix("\n"))
-        return paths
 
     def send_packet(self, _):
         files = self.choose_files()
@@ -227,7 +219,7 @@ class PhoneLink(Gtk.Application):
             return
 
         def send():
-            paths = self.packet_paths(files)
+            paths = files
             bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             bus.call_sync(
                 PACKET_ID, "/io/github/nozwock/Packet/Share", "org.gtk.Actions", "Activate",
@@ -322,6 +314,8 @@ class PhoneLink(Gtk.Application):
         self.update_airdrop_controls()
 
     def prompt_transfer(self, process, data):
+        if not self.window.get_visible():
+            self.window.present()
         request_id = data["id"]
         dialog = Gtk.MessageDialog(
             transient_for=self.window, message_type=Gtk.MessageType.QUESTION,
@@ -377,6 +371,10 @@ class PhoneLink(Gtk.Application):
         self.send_button.set_sensitive(ready and bool(self.receivers.get_active_id()) and "send" not in self.processes)
 
     def stop_airdrop(self):
+        if self.window and not self.window.get_visible() and self.receiver_ready:
+            self.window.present()
+        if self.keep_running.get_active():
+            self.withdraw_notification('receiver')
         self.receiver_ready = False
         for dialog in self.prompts.values():
             dialog.destroy()
@@ -396,6 +394,17 @@ class PhoneLink(Gtk.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--enable-icons"]:
+        enable_icons()
+        sys.exit(0)
+    if sys.argv[1:] == ["--hotspots"]:
+        for profile in wifi_profiles():
+            if profile.marked:
+                print(profile.uuid)
+        sys.exit(0)
+    if sys.argv[1:] == ["--doctor"]:
+        print(diagnostics())
+        sys.exit(0)
     GLib.set_prgname(APP_ID)
     GLib.set_application_name("Связь с телефоном")
     sys.exit(PhoneLink().run(sys.argv))
