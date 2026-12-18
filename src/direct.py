@@ -1,10 +1,15 @@
-"""PLF1 file exchange over one authenticated RFCOMM connection per batch."""
+"""PLF2 file exchange over one authenticated RFCOMM connection per batch."""
 import hashlib
 import os
 from pathlib import Path
 import stat
 import struct
-import tempfile
+import ipaddress
+import json
+import socket
+import subprocess
+import time
+from contextlib import closing
 import unicodedata
 
 ANDROID = 'fb1270be-9003-4814-abe1-b11d209570a1'
@@ -12,6 +17,8 @@ DESKTOP = 'fb1270be-9003-4814-abe1-b11d209570a2'
 LIMIT = 8 * 1024**3
 COUNT = 64
 CHUNK = 32768
+BLOCK = 512 * 1024
+FRAME = 16384
 
 
 def read(sock, count):
@@ -22,6 +29,96 @@ def read(sock, count):
             raise ConnectionError('Передача прервана.')
         data.extend(block)
     return bytes(data)
+
+
+class FileLink:
+    def __init__(self, sock):
+        self.sock = sock
+        self.wifi = None
+
+    def close(self):
+        if self.wifi:
+            self.wifi.sock.close()
+            self.wifi = None
+
+    def negotiate(self):
+        kind = read(self.sock, 1)
+        if kind == b'B':
+            return
+        if kind != b'W':
+            raise ValueError('Неизвестный канал.')
+        address = str(ipaddress.IPv4Address(read(self.sock, 4)))
+        port, = struct.unpack('!H', read(self.sock, 2))
+        key = read(self.sock, 32)
+        try:
+            if port >= 1024 and on_link(address):
+                from relay import Channel
+                tcp = socket.create_connection((address, port), timeout=2)
+                self.wifi = Channel(tcp, key)
+                tcp.settimeout(7)
+                tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.wifi.write_packet(b'PLF2!')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.close()
+        result = read(self.sock, 1)
+        if result == b'B':
+            self.close()
+        elif result != b'W' or not self.wifi:
+            raise ConnectionError('Ошибка согласования Wi-Fi.')
+
+    def send(self, data):
+        self.sock.sendall(struct.pack('!I', len(data)))
+        if self.wifi:
+            try:
+                for i in range(0, len(data), FRAME):
+                    self.wifi.write_packet(data[i:i + FRAME])
+            except OSError:
+                pass  # The receiver decides whether to replay this block.
+            reply = read(self.sock, 1)
+            if reply == b'K':
+                return
+            if reply != b'F':
+                raise ValueError('Ошибка подтверждения блока.')
+            self.close()
+        self.sock.sendall(data)
+
+    def receive(self, n):
+        if self.wifi:
+            block = bytearray()
+            try:
+                while len(block) < n:
+                    frame = self.wifi.read_packet()
+                    if len(frame) != min(FRAME, n - len(block)):
+                        raise ValueError()
+                    block.extend(frame)
+            except (OSError, ValueError):
+                self.close()
+                self.sock.sendall(b'F')
+            else:
+                self.sock.sendall(b'K')
+                return block
+        return read(self.sock, n)
+
+
+def on_link(address):
+    ip = ipaddress.ip_address(address)
+    if ip.is_loopback or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        return False
+    result = subprocess.run(['/usr/sbin/ip', '-j', '-4', 'route', 'get', address], check=True,
+                            timeout=1, capture_output=True)
+    return any('gateway' not in row and row.get('dev') != 'lo' and row.get('type', 'unicast') == 'unicast'
+               for row in json.loads(result.stdout))
+
+
+def prefix(stream, length):
+    digest = hashlib.sha256()
+    while length:
+        data = stream.read(min(BLOCK, length))
+        if not data:
+            raise IOError('Изменился размер файла.')
+        length -= len(data)
+        digest.update(data)
+    return digest
 
 
 def filename(name):
@@ -35,7 +132,7 @@ def filename(name):
 def offer(sock, paths):
     if not 1 <= len(paths) <= COUNT:
         raise ValueError('Выберите от 1 до 64 файлов.')
-    header = bytearray(b'PLF1' + struct.pack('!H', len(paths)))
+    header = bytearray(b'PLF2' + struct.pack('!H', len(paths)))
     entries = []
     total = 0
     for path in map(Path, paths):
@@ -57,30 +154,41 @@ def offer(sock, paths):
 def send(sock, paths, progress=lambda *_: None):
     sock.settimeout(110)
     entries = offer(sock, paths)
-    sock.settimeout(60)
-    for path, info in entries:
-        digest = hashlib.sha256()
-        sent = 0
-        with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as src:
-            current = os.fstat(src.fileno())
-            if not os.path.samestat(info, current) or current.st_size != info.st_size:
-                raise RuntimeError('Файл изменился после выбора.')
-            while sent < info.st_size:
-                data = src.read(min(CHUNK, info.st_size - sent))
-                if not data:
-                    raise RuntimeError('Файл изменился во время передачи.')
-                sock.sendall(struct.pack('!H', len(data)) + data)
-                digest.update(data)
-                sent += len(data)
-                progress(path.name, sent, info.st_size)
-        sock.sendall(bytes(2) + digest.digest())
-        if read(sock, 1) != b'K':
-            raise RuntimeError('Получатель не подтвердил сохранение.')
+    sock.settimeout(120)
+    with closing(FileLink(sock)) as link:
+        link.negotiate()
+        for path, info in entries:
+            with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as src:
+                current = os.fstat(src.fileno())
+                if not os.path.samestat(info, current) or current.st_size != info.st_size:
+                    raise RuntimeError('Файл изменился после выбора.')
+                sent, = struct.unpack('!Q', read(sock, 8))
+                expected = read(sock, 32)
+                digest = prefix(src, sent) if sent <= info.st_size else None
+                if digest is None or digest.digest() != expected:
+                    sent = 0
+                    src.seek(0)
+                    digest = hashlib.sha256()
+                    sock.sendall(b'Z')
+                else:
+                    sock.sendall(b'R')
+                progress(path.name, sent, info.st_size, bool(link.wifi))
+                while sent < info.st_size:
+                    data = src.read(min(BLOCK if link.wifi else CHUNK, info.st_size - sent))
+                    if not data:
+                        raise RuntimeError('Файл изменился во время передачи.')
+                    link.send(data)
+                    digest.update(data)
+                    sent += len(data)
+                    progress(path.name, sent, info.st_size, bool(link.wifi))
+            sock.sendall(bytes(4) + digest.digest())
+            if read(sock, 1) != b'K':
+                raise RuntimeError('Получатель не подтвердил сохранение.')
     return len(entries)
 
 
 def manifest(sock):
-    if read(sock, 4) != b'PLF1':
+    if read(sock, 4) != b'PLF2':
         raise ValueError('Неизвестный формат передачи.')
     count, = struct.unpack('!H', read(sock, 2))
     if not 1 <= count <= COUNT:
@@ -112,7 +220,7 @@ def publish(temp, folder, name):
     raise FileExistsError('Не удалось подобрать свободное имя.')
 
 
-def receive(sock, folder, confirm, progress=lambda *_: None):
+def receive(sock, folder, confirm, progress=lambda *_: None, peer='local'):
     sock.settimeout(20)
     entries = manifest(sock)
     if not confirm(entries):
@@ -120,32 +228,65 @@ def receive(sock, folder, confirm, progress=lambda *_: None):
         return []
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    sock.settimeout(60)
+    cache = folder / '.phone-link-resume'
+    cache.mkdir(mode=0o700, exist_ok=True)
+    info = cache.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError('Проверьте права каталога докачки.')
+    for item in cache.glob('*.part'):
+        if item.lstat().st_mtime < time.time() - 7 * 86400:
+            item.unlink(missing_ok=True)
+    sock.settimeout(120)
     sock.sendall(b'A')
     saved = []
     total = 0
-    for name, size in entries:
-        digest = hashlib.sha256()
-        done = 0
-        with tempfile.NamedTemporaryFile(dir=folder, prefix='.phone-link-') as dest:
-            while True:
-                n, = struct.unpack('!H', read(sock, 2))
-                if not n:
-                    break
-                total += n
-                done += n
-                if n > CHUNK or total > LIMIT or (size >= 0 and done > size):
-                    raise ValueError('Размер файла превышает заявленный.')
-                data = read(sock, n)
-                dest.write(data)
-                digest.update(data)
-                progress(name, done, size)
-            if (size >= 0 and done != size) or read(sock, 32) != digest.digest():
-                raise ValueError('Ошибка проверки размера или SHA-256.')
-            dest.flush()
-            os.fsync(dest.fileno())
-            saved.append(publish(dest.name, folder, name))
-        sock.sendall(b'K')
+    with closing(FileLink(sock)) as link:
+        link.negotiate()
+        for name, size in entries:
+            key = hashlib.sha256(f'{peer}:{size}:{name}'.encode()).hexdigest()
+            part = cache / (key + '.part')
+            # A crash between publishing the hard link and unlinking the cache
+            # must never let a retry change an already published download.
+            if part.exists() and part.lstat().st_nlink > 1:
+                part.unlink()
+            with open(part, 'a+b', opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW, 0o600)) as dest:
+                done = dest.tell()
+                if done > LIMIT - total or (size >= 0 and done > size):
+                    dest.truncate(0)
+                    done = 0
+                dest.seek(0)
+                digest = prefix(dest, done)
+                sock.sendall(struct.pack('!Q', done) + digest.digest())
+                resume = read(sock, 1)
+                if resume == b'Z':
+                    dest.seek(0)
+                    dest.truncate()
+                    digest = hashlib.sha256()
+                    done = 0
+                elif resume != b'R':
+                    raise ValueError('Ошибка согласования докачки.')
+                total += done
+                progress(name, done, size, bool(link.wifi))
+                while True:
+                    n, = struct.unpack('!I', read(sock, 4))
+                    if not n:
+                        break
+                    total += n
+                    done += n
+                    if n > BLOCK or total > LIMIT or (size >= 0 and done > size):
+                        raise ValueError('Размер файла превышает заявленный.')
+                    data = link.receive(n)
+                    dest.write(data)
+                    digest.update(data)
+                    progress(name, done, size, bool(link.wifi))
+                if (size >= 0 and done != size) or read(sock, 32) != digest.digest():
+                    dest.truncate(0)
+                    raise ValueError('Ошибка проверки размера или SHA-256.')
+                dest.flush()
+                os.fsync(dest.fileno())
+                saved.append(publish(part, folder, name))
+            part.unlink()
+            sock.sendall(b'K')
     return saved
 
 
@@ -154,7 +295,7 @@ def send_phone(address, paths, progress):
     try:
         port = service_port(address, ANDROID)
     except (OSError, RuntimeError) as error:
-        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.0 на Android.') from error
+        raise RuntimeError('Проверьте Bluetooth и выбор этого ПК в Phone Link 0.7.1 на Android.') from error
     with secure_socket() as sock:
         sock.connect((address, port))
         return send(sock, paths, progress)

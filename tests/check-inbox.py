@@ -22,7 +22,9 @@ source.write_text("test data")
 
 def send():
     with client:
-        saved.append(direct.send(client, [source]))
+        with patch.object(direct.FileLink, 'negotiate',
+                          lambda self: self.sock.sendall(b'B') if self.sock is client else negotiate(self)):
+            saved.append(direct.send(client, [source]))
 
 
 def respond():
@@ -47,6 +49,7 @@ def done():
     return False
 
 
+negotiate = direct.FileLink.negotiate
 client, server = socket.socketpair()
 GLib.timeout_add(100, start)
 GLib.timeout_add(100, done)

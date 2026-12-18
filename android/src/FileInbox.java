@@ -138,13 +138,21 @@ final class FileInbox extends Thread implements Closeable {
                                 || peer.getBondState() != BluetoothDevice.BOND_BONDED
                                 || !peer.getAddress().equals(Boot.selected(context))) continue;
                         last = SystemClock.elapsedRealtime();
+                        FileSpeed meter = new FileSpeed();
                         if (FileProtocol.receive(socket.getInputStream(), socket.getOutputStream(), target,
-                                (f, n) -> last = SystemClock.elapsedRealtime()))
+                                (f, n, wifi) -> {
+                                    last = SystemClock.elapsedRealtime();
+                                    String line = meter.update(f, n, wifi);
+                                    if (line != null) notices.notify(72, notice(f.name, line)
+                                            .setStyle(new Notification.BigTextStyle().bigText(line))
+                                            .setOnlyAlertOnce(true).setOngoing(true).build());
+                                }, FileSpeed.address(context), new File(context.getCacheDir(), "files-plf2"),
+                                peer.getAddress()))
                             notices.notify(71, notice("Файлы получены", "Download/Phone Link").build());
                     } catch (IOException | RuntimeException e) {
                         if (target.accepted && !stopped) notices.notify(71, notice("Передача прервана",
-                                "Проверьте Bluetooth и свободное место").build());
-                    } finally { current = null; }
+                                "Для докачки отправьте тот же файл повторно").build());
+                    } finally { notices.cancel(72); current = null; }
                 }
             } catch (IOException | RuntimeException e) {
                 try { Thread.sleep(5000); } catch (InterruptedException ignored) {}

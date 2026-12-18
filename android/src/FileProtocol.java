@@ -1,16 +1,17 @@
 package ru.altlinux.phonewake;
 
 import java.io.*;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
 
-/** PLF1, identical framing in both directions. Sizes may be unknown for content URIs. */
+/** PLF2, identical framing in both directions. Sizes may be unknown for content URIs. */
 final class FileProtocol {
     static final UUID ANDROID = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a1");
     static final UUID DESKTOP = UUID.fromString("fb1270be-9003-4814-abe1-b11d209570a2");
     static final long LIMIT = 8L << 30;
-    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4631;
+    static final int COUNT = 64, CHUNK = 32768, MAGIC = 0x504c4632;
 
     static final class Entry {
         final String name;
@@ -32,14 +33,14 @@ final class FileProtocol {
         void publish() throws IOException;
         void abort();
     }
-    interface Progress { void update(Entry file, long bytes); }
+    interface Progress { void update(Entry file, long bytes, boolean wifi); }
 
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
-    static void send(InputStream in, OutputStream out, List<Entry> files, Source source, Progress progress)
+    static void send(InputStream in, OutputStream out, List<Entry> files, Source source, Progress progress, InetAddress address)
             throws IOException {
         if (files.isEmpty() || files.size() > COUNT) throw new IOException("Выберите от 1 до 64 файлов");
         DataOutputStream wire = new DataOutputStream(new BufferedOutputStream(out, CHUNK));
@@ -56,36 +57,78 @@ final class FileProtocol {
         }
         wire.flush();
         if (in.read() != 'A') throw new IOException("ПК не подтвердил приём");
-        byte[] buffer = new byte[CHUNK];
-        long total = 0;
-        for (int i = 0; i < files.size(); i++) {
-            Entry file = files.get(i);
-            MessageDigest hash = sha256();
-            long done = 0;
-            try (InputStream input = source.open(i)) {
+        try (FileLink link = new FileLink(in, out)) {
+            link.negotiate(address);
+            DataInputStream control = new DataInputStream(in);
+            byte[] buffer = new byte[FileLink.BLOCK];
+            long total = 0;
+            for (int i = 0; i < files.size(); i++) {
+                Entry file = files.get(i);
+                long done = control.readLong();
+                byte[] expected = new byte[32];
+                control.readFully(expected);
+                if (done < 0 || done > LIMIT - total) throw new IOException("Недопустимое смещение");
+                MessageDigest hash = sha256();
+                InputStream input = source.open(i);
                 if (input == null) throw new IOException("Не удалось открыть файл");
-                int n;
-                while ((n = input.read(buffer)) != -1) {
-                    if (n == 0) continue;
-                    done += n;
-                    total += n;
-                    if (total > LIMIT || (file.size >= 0 && done > file.size))
-                        throw new IOException("Превышен размер файла");
-                    wire.writeShort(n);
-                    wire.write(buffer, 0, n);
-                    hash.update(buffer, 0, n);
-                    progress.update(file, done);
-                }
+                try {
+                    byte[] prefix = readPrefix(input, done, buffer, hash);
+                    if (prefix == null || !MessageDigest.isEqual(prefix, expected)) {
+                        input.close();
+                        input = source.open(i);
+                        if (input == null) throw new IOException("Не удалось открыть файл");
+                        hash.reset();
+                        done = 0;
+                        out.write('Z');
+                    } else out.write('R');
+                    out.flush();
+                    total += done;
+                    progress.update(file, done, link.fast());
+                    while (true) {
+                        // Content providers often return short reads. Batch them so the
+                        // Bluetooth acknowledgement does not throttle the Wi-Fi path.
+                        int limit = link.fast() ? buffer.length : CHUNK;
+                        int n = 0;
+                        while (n < limit) {
+                            int count = input.read(buffer, n, limit - n);
+                            if (count < 0) break;
+                            if (count == 0) throw new IOException("Файл недоступен");
+                            n += count;
+                        }
+                        if (n == 0) break;
+                        done += n;
+                        total += n;
+                        if (total > LIMIT || (file.size >= 0 && done > file.size))
+                            throw new IOException("Превышен размер файла");
+                        link.send(buffer, n);
+                        hash.update(buffer, 0, n);
+                        progress.update(file, done, link.fast());
+                    }
+                } finally { if (input != null) input.close(); }
+                if (file.size >= 0 && done != file.size) throw new IOException("Файл изменился");
+                wire.writeInt(0);
+                wire.write(hash.digest());
+                wire.flush();
+                if (in.read() != 'K') throw new IOException("ПК не подтвердил сохранение файла");
             }
-            if (file.size >= 0 && done != file.size) throw new IOException("Файл изменился");
-            wire.writeShort(0);
-            wire.write(hash.digest());
-            wire.flush();
-            if (in.read() != 'K') throw new IOException("ПК не подтвердил сохранение файла");
         }
     }
 
-    static boolean receive(InputStream in, OutputStream out, Target target, Progress progress) throws IOException {
+    private static byte[] readPrefix(InputStream src, long count, byte[] buffer, MessageDigest hash)
+            throws IOException {
+        MessageDigest check = sha256();
+        while (count > 0) {
+            int n = src.read(buffer, 0, (int)Math.min(buffer.length, count));
+            if (n <= 0) return null;
+            hash.update(buffer, 0, n);
+            check.update(buffer, 0, n);
+            count -= n;
+        }
+        return check.digest();
+    }
+
+    static boolean receive(InputStream in, OutputStream out, Target target, Progress progress,
+                           InetAddress address, File cache, String peer) throws IOException {
         DataInputStream wire = new DataInputStream(new BufferedInputStream(in, CHUNK));
         if (wire.readInt() != MAGIC) throw new IOException("Неизвестный формат");
         int count = wire.readUnsignedShort();
@@ -106,33 +149,71 @@ final class FileProtocol {
         if (!target.confirm(files)) { out.write('N'); out.flush(); return false; }
         out.write('A');
         out.flush();
-        byte[] buffer = new byte[CHUNK];
-        long total = 0;
-        for (Entry file : files) {
-            MessageDigest hash = sha256();
-            long done = 0;
-            try {
-                try (OutputStream dest = target.create(file)) {
-                    int n;
-                    while ((n = wire.readUnsignedShort()) != 0) {
+        if (!cache.isDirectory() && !cache.mkdirs()) throw new IOException("Каталог докачки недоступен");
+        File[] old = cache.listFiles();
+        if (old != null) for (File f : old)
+            if (f.getName().endsWith(".part") && f.lastModified() < System.currentTimeMillis() - 604800000L)
+                f.delete();
+        try (FileLink link = new FileLink(wire, out)) {
+            link.negotiate(address);
+            DataOutputStream control = new DataOutputStream(out);
+            byte[] buffer = new byte[FileLink.BLOCK];
+            long total = 0;
+            for (Entry file : files) {
+                String id = peer + ":" + file.size + ":" + file.name;
+                File part = new File(cache, UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)) + ".part");
+                long done = part.length();
+                if (done > LIMIT - total || (file.size >= 0 && done > file.size)) {
+                    if (!part.delete()) throw new IOException("Ошибка сброса докачки");
+                    done = 0;
+                }
+                MessageDigest hash = sha256();
+                byte[] prefix = sha256().digest();
+                if (done > 0) {
+                    try (InputStream src = new FileInputStream(part)) {
+                        prefix = readPrefix(src, done, buffer, hash);
+                        if (prefix == null) throw new IOException("Ошибка чтения фрагмента");
+                    }
+                }
+                control.writeLong(done);
+                control.write(prefix);
+                control.flush();
+                int resume = wire.readUnsignedByte();
+                if (resume == 'Z') { done = 0; hash.reset(); }
+                else if (resume != 'R') throw new IOException("Ошибка согласования докачки");
+                total += done;
+                progress.update(file, done, link.fast());
+                try (OutputStream dest = new FileOutputStream(part, done != 0)) {
+                    while (true) {
+                        int n = wire.readInt();
+                        if (n == 0) break;
                         total += n;
                         done += n;
-                        if (n > CHUNK || total > LIMIT || (file.size >= 0 && done > file.size))
+                        if (n < 0 || n > buffer.length || total > LIMIT || (file.size >= 0 && done > file.size))
                             throw new IOException("Превышен размер файла");
-                        wire.readFully(buffer, 0, n);
+                        link.receive(buffer, n);
                         hash.update(buffer, 0, n);
                         dest.write(buffer, 0, n);
-                        progress.update(file, done);
+                        progress.update(file, done, link.fast());
                     }
                 }
                 byte[] expected = new byte[32];
                 wire.readFully(expected);
-                if ((file.size >= 0 && done != file.size) || !MessageDigest.isEqual(hash.digest(), expected))
+                if ((file.size >= 0 && done != file.size) || !MessageDigest.isEqual(hash.digest(), expected)) {
+                    part.delete();
                     throw new IOException("Проверка размера или SHA-256 не пройдена");
-                target.publish();
-            } finally { target.abort(); }
-            out.write('K');
-            out.flush();
+                }
+                try {
+                    try (InputStream src = new FileInputStream(part); OutputStream dest = target.create(file)) {
+                        int n;
+                        while ((n = src.read(buffer)) != -1) dest.write(buffer, 0, n);
+                    }
+                    target.publish();
+                    part.delete();
+                } finally { target.abort(); }
+                out.write('K');
+                out.flush();
+            }
         }
         return true;
     }

@@ -10,11 +10,14 @@ public final class FileHarness {
         Path dir = Paths.get(args[2]);
         try (Socket s = new Socket("127.0.0.1", Integer.parseInt(args[1]))) {
             s.setSoTimeout(5000);
-            if ("send".equals(args[0])) {
+            InetAddress local = args[0].equals("invalid") || args[0].equals("slow") ? null
+                    : InetAddress.getByName("127.0.0.1");
+            if (args[0].startsWith("send")) {
                 List<FileProtocol.Entry> files = Arrays.asList(
                     new FileProtocol.Entry("отчёт 1.bin", -1), new FileProtocol.Entry("empty", 0));
-                FileProtocol.send(s.getInputStream(), s.getOutputStream(), files,
-                    i -> Files.newInputStream(dir.resolve(files.get(i).name)), (file, n) -> {});
+                try { FileProtocol.send(s.getInputStream(), s.getOutputStream(), files,
+                    i -> Files.newInputStream(dir.resolve(files.get(i).name)), (file, n, fast) -> {}, local); }
+                catch (IOException e) { if (!args[0].equals("send-break")) throw e; }
             } else {
                 FileProtocol.Target target = new FileProtocol.Target() {
                     Path pending, dest;
@@ -28,8 +31,12 @@ public final class FileHarness {
                     public void abort() { if (pending != null) pending.toFile().delete(); }
                 };
                 try {
-                    FileProtocol.receive(s.getInputStream(), s.getOutputStream(), target, (file, n) -> {});
+                    FileProtocol.receive(s.getInputStream(), s.getOutputStream(), target, (file, n, fast) -> {
+                        if ("break".equals(args[0]) && n > 0) throw new IllegalStateException("disconnect");
+                    }, local, dir.resolve("cache").toFile(), "pc");
                     if ("invalid".equals(args[0])) throw new AssertionError("Invalid input accepted");
+                } catch (IllegalStateException e) {
+                    if (!"break".equals(args[0])) throw e;
                 } catch (IOException e) {
                     if (!"invalid".equals(args[0])) throw e;
                 }

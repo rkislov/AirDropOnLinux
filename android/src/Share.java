@@ -123,14 +123,13 @@ public final class Share extends Activity {
                     current = socket;
                     if (closed) return;
                     socket.connect();
+                    FileSpeed meter = new FileSpeed();
                     FileProtocol.send(socket.getInputStream(), socket.getOutputStream(), files,
-                            i -> getContentResolver().openInputStream(uris.get(i)), (file, done) -> {
-                                long now = SystemClock.elapsedRealtime();
-                                if (now - last > 350) {
-                                    last = now;
-                                    runOnUiThread(() -> status.setText(file.name + "\n" + done / 1024 + " КиБ"));
-                                }
-                            });
+                            i -> getContentResolver().openInputStream(uris.get(i)), (file, done, wifi) -> {
+                                last = SystemClock.elapsedRealtime();
+                                String line = meter.update(file, done, wifi);
+                                if (line != null) runOnUiThread(() -> status.setText(file.name + "\n" + line));
+                            }, FileSpeed.address(this));
                     result("Сохранено на ПК · " + files.size());
                 }
             } catch (IOException | RuntimeException e) { result("Ошибка отправки · " + e.getMessage()); }

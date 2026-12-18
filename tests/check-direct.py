@@ -1,6 +1,7 @@
-"""Cross-language PLF1 loopback. Run with PYTHONPATH=src and JDK 17+."""
+"""Cross-language PLF2 loopback. Run with PYTHONPATH=src and JDK 17+."""
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 import socket
 import struct
 import subprocess
@@ -29,7 +30,7 @@ def peer(mode):
 
 
 def header(name, size):
-    return b'PLF1' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
+    return b'PLF2' + struct.pack('!HH', 1, len(name)) + name + struct.pack('!q', size)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -37,8 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
     phone = root / 'phone'
     phone.mkdir()
     subprocess.run(['javac', '-encoding', 'UTF-8', '-d', tmp, 'android/src/FileProtocol.java',
-                    'tests/FileHarness.java'], check=True)
-    data = bytes(range(256)) * 1200
+                    'android/src/FileLink.java', 'android/src/Wire.java', 'tests/FileHarness.java'], check=True)
+    data = bytes(range(256)) * 5000
     paths = [root / 'отчёт 1.bin', root / 'empty']
     paths[0].write_bytes(data)
     paths[1].touch()
@@ -51,11 +52,11 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError('Rejection ignored')
     assert not list(phone.iterdir())
     for bad in (header(b'../file', 1), header(b'x', direct.LIMIT + 1),
-                header(b'x', 1) + b'\x00\x01z\x00\x00' + bytes(32),
-                header(b'x', 1) + b'\x00\x01'):
+                header(b'x', 1) + b'R' + struct.pack('!I', 1) + b'z' + bytes(4) + bytes(32),
+                header(b'x', 1) + b'R' + struct.pack('!I', 1)):
         left, right = socket.socketpair()
         with left, right:
-            left.sendall(bad)
+            left.sendall(bad[:17] + b'B' + bad[17:] if bad.startswith(header(b'x', 1)) else bad)
             left.shutdown(socket.SHUT_WR)
             try:
                 direct.receive(right, phone, lambda _: True)
@@ -68,15 +69,85 @@ with tempfile.TemporaryDirectory() as tmp:
             link.shutdown(socket.SHUT_WR)
             if bad.startswith(header(b'x', 1)):
                 assert link.recv(1) == b'A'
-        assert not list(phone.iterdir())
-    with peer('receive') as link:
-        assert direct.send(link, paths) == 2
-    for path in paths:
-        assert (phone / path.name).read_bytes() == path.read_bytes()
-    paths[0].write_bytes(b'original')
-    with peer('send') as link:
-        saved = direct.receive(link, root, lambda entries: entries == [('отчёт 1.bin', -1), ('empty', 0)])
+        assert not list(phone.glob('x'))
+    events = []
+    def record(*event):
+        events.append(event)
+
+    with patch.object(direct, 'on_link', return_value=True):
+        with peer('break') as link:
+            try:
+                direct.send(link, paths, record)
+            except OSError:
+                pass
+            else:
+                raise AssertionError('Expected interrupted transfer')
+        events.clear()
+        with peer('receive') as link:
+            assert direct.send(link, paths, record) == 2
+        assert events[0][1] == direct.BLOCK and events[0][3]
+        for path in paths:
+            assert (phone / path.name).read_bytes() == path.read_bytes()
+        paths[0].write_bytes(b'original')
+        with peer('send-break') as link:
+            def interrupt(name, done, size, fast):
+                if done:
+                    link.shutdown(socket.SHUT_RDWR)
+                    raise ConnectionError()
+            try:
+                direct.receive(link, root, lambda _: True, interrupt)
+            except ConnectionError:
+                pass
+        events.clear()
+        with peer('send') as link:
+            saved = direct.receive(link, root, lambda entries: entries == [('отчёт 1.bin', -1), ('empty', 0)], record)
+        assert events[0][1] == direct.BLOCK and events[0][3]
+        events.clear()
+        from relay import Channel
+        with peer('send') as link, patch.object(Channel, 'read_packet', side_effect=OSError()):
+            retry = direct.receive(link, root, lambda _: True, record)
+        assert events[0][3] and not events[1][3] and retry[0].read_bytes() == data
+        events.clear()
+        slow = root / 'slow'
+        slow.write_bytes(b'original')
+        with peer('slow') as link:
+            direct.send(link, [slow], record)
+        assert not events[0][3] and (phone / slow.name).read_bytes() == b'original'
+        changed = root / 'changed'
+        changed.write_bytes(data)
+        with peer('break') as link:
+            try:
+                direct.send(link, [changed])
+            except ConnectionError:
+                pass
+        changed.write_bytes(b'!' + data[1:])
+        events.clear()
+        with peer('receive') as link:
+            direct.send(link, [changed], record)
+        assert events[0][1] == 0 and (phone / changed.name).read_bytes() == changed.read_bytes()
+        drop = root / 'drop'
+        drop.write_bytes(data)
+        events.clear()
+        def lose_wifi(name, done, size, fast):
+            record(name, done, size, fast)
+            if done == direct.BLOCK:
+                channel[0].sock.close()
+        channel = []
+        negotiate = direct.FileLink.negotiate
+        def remember(self):
+            negotiate(self)
+            channel.append(self.wifi)
+        with patch.object(direct.FileLink, 'negotiate', remember), peer('receive') as link:
+            direct.send(link, [drop], lose_wifi)
+        assert events[0][3] and not events[-1][3] and (phone / drop.name).read_bytes() == data
     assert [p.name for p in saved] == ['отчёт 1 (1).bin', 'empty (1)']
     assert [p.read_bytes() for p in saved] == [data, b'']
     assert paths[0].read_bytes() == b'original'
-    print('PLF1 Java ↔ Python OK')
+    # A rejected Wi-Fi route must never prevent a Bluetooth transfer.
+    blocked = root / 'blocked'
+    blocked.write_bytes(data)
+    events.clear()
+    with peer('receive') as link:
+        direct.send(link, [blocked], record)
+    assert not any(e[3] for e in events) and (phone / blocked.name).read_bytes() == data
+    print('PLF2 Java ↔ Python OK')

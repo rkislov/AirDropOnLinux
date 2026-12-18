@@ -312,13 +312,13 @@ class PhoneLink(Gtk.Application):
         self.update_airdrop_controls()
 
         android = self.page(tabs, "Android")
-        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.0 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Подтвердите приём на устройстве получателя."), False, False, 0)
+        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.1 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. На общей сети Wi-Fi передача ускорится автоматически. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
         android.pack_start(button("Отправить файлы на Android…", lambda _: self.choose_android(self.choose_files())), False, False, 0)
         self.file_status = label()
         android.pack_start(self.file_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.7.0 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
+        bt.pack_start(label("Установите Phone Link 0.7.1 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -577,14 +577,26 @@ class PhoneLink(Gtk.Application):
         background(tether.phones, loaded)
 
     def transfer_progress(self):
-        last = 0
-        def update(name, done, size):
-            nonlocal last
+        last = started = base = 0
+        current = None
+        def update(name, done, size, fast):
+            nonlocal last, started, base, current
             now = time.monotonic()
-            if now - last > .4:
+            if current != (name, fast) or done < base or not started:
+                current, started, base, last = (name, fast), now, done, 0
+            if now - last > .4 or done == size:
                 last = now
                 value = f"{done * 100 // size}%" if size > 0 else GLib.format_size(done)
-                GLib.idle_add(self.show_file_status, f"{name} · {value}")
+                rate = int((done - base) / max(.001, now - started))
+                if rate > 0:
+                    value += f" · {GLib.format_size(rate)}/с"
+                    if size >= 0:
+                        minutes, seconds = divmod((size - done + rate - 1) // rate, 60)
+                        value += f" · осталось {minutes}:{seconds:02d}"
+                mode = "Wi-Fi" if fast else "Bluetooth"
+                GLib.idle_add(self.show_file_status, f"{name} · {mode} · {value}")
+            if done == size:
+                started = 0
         return update
 
     def show_file_status(self, message):
@@ -641,7 +653,7 @@ class PhoneLink(Gtk.Application):
         def receive():
             with link:
                 address = inbox.peer(device, link)
-                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress())
+                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(), address)
 
         def finished(paths, error):
             inbox.active = None
