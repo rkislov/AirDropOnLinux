@@ -2,7 +2,7 @@ Name: alt-phone-link
 Version: 0.3.0
 Release: alt1
 Summary: Phone tethering and nearby file sharing
-License: MIT and GPL-3.0-or-later
+License: Apache-2.0 and MIT and GPL-3.0-or-later
 Group: Networking/Other
 Source0: %name-%version.tar.gz
 BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-declarative-devel
@@ -50,7 +50,7 @@ if test -d /run/systemd/system; then
 fi
 
 %files
-%doc README.md LICENSE
+%doc README.md LICENSE NOTICE
 %_bindir/alt-phone-link
 %_prefix/lib/alt-phone-link/
 %_desktopdir/ru.altlinux.PhoneLink.desktop

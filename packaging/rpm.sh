@@ -4,7 +4,7 @@ name=alt-phone-link-0.3.0
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{BUILD,SOURCES,SPECS,RPMS,SRPMS} "$top/$name/engines" dist
-cp -r Makefile README.md LICENSE data src plasma packaging "$top/$name/"
+cp -r Makefile README.md LICENSE NOTICE data src plasma packaging "$top/$name/"
 cp alt-phone-link.spec "$top/SPECS/"
 (
     cd "$top/$name/engines"

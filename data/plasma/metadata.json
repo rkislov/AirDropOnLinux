@@ -5,7 +5,12 @@
     "Name": "Phone Link network icons",
     "Icon": "phone-hotspot-symbolic",
     "EnabledByDefault": true,
-    "License": "MIT",
+    "License": "Apache-2.0",
+    "Authors": [
+      {"Name": "Кислов Роман Сергеевич", "Task": "Автор проекта"},
+      {"Name": "Кислова Алиса Романовна", "Task": "Иллюстрации и графика"},
+      {"Name": "Кислов Ефим Романович", "Task": "Разработка отдельных функций"}
+    ],
     "Version": "0.3.0"
   },
   "X-Plasma-API-Minimum-Version": "6.0",
