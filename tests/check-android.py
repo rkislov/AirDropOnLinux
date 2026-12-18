@@ -28,6 +28,10 @@ def check():
         return True
     assert app.phone.set_active_id(address)
     assert app.target.get_active_id() == "pan"
+    assert app.target.set_active_id(tether.WAKE + target)
+    app.save_phone(None)
+    assert tether.bindings()[address] == tether.WAKE + target
+    assert "Включить модем" in next(p for p in tether.phones() if p["address"] == address)["label"]
     assert app.target.set_active_id(tether.ANDROID + target)
     app.save_phone(None)
     assert tether.bindings()[address] == tether.ANDROID + target

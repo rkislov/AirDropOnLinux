@@ -5,6 +5,7 @@ from pathlib import Path
 import pwd
 import re
 import subprocess
+import sys
 import time
 import uuid
 
@@ -17,6 +18,7 @@ DEVICE = BLUEZ + ".Device1"
 ADAPTER = BLUEZ + ".Adapter1"
 NAP = "00001116-0000-1000-8000-00805f9b34fb"
 ANDROID = "android:"
+WAKE = "wake:"
 IPHONE_HELP = ("Разблокируйте iPhone, откройте «Настройки → Режим модема», "
                "включите «Разрешать другим» и оставьте экран открытым до подключения.")
 CONFIG = Path(GLib.get_user_config_dir()) / "alt-phone-link" / "tether.json"
@@ -74,6 +76,8 @@ def paired(tree, mapping):
         mode = "Wi-Fi" if profile else "Bluetooth"
         if profile and profile.startswith(ANDROID):
             mode = "Wi-Fi / Bluetooth"
+        elif profile and profile.startswith(WAKE):
+            mode = "Включить модем"
         status = "на связи" if connected else "рядом" if "RSSI" in d else "сопряжён"
         yield dict(address=address, name=name, path=path, connected=connected,
                    profile=profile, label=f"{name} · {mode} · {status}")
@@ -169,6 +173,39 @@ def android_connect(phone, target):
     return phone["name"] + " · Bluetooth"
 
 
+def request_hotspot(address):
+    # Bound service discovery too, as PyBluez SDP has no per-request timeout.
+    try:
+        result = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("wake.py")), address],
+                                timeout=28, capture_output=True, text=True)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Нет ответа от приёмника Android. Проверьте Bluetooth.") from error
+    if result.returncode or result.stdout.strip() not in ("started", "routine"):
+        raise RuntimeError(result.stderr.strip() or "Нет подтверждения от Android.")
+    return result.stdout.strip()
+
+
+def wake_android(phone, target):
+    if not available(target):
+        response = request_hotspot(phone["address"])
+        for second in range(35):
+            if second in (2, 9, 18, 28):
+                try:
+                    nmcli("device", "wifi", "rescan")
+                except RuntimeError:
+                    pass
+            time.sleep(1)
+            if available(target):
+                break
+        else:
+            if response == "routine":
+                raise RuntimeError("Команда доставлена, сеть не появилась. Проверьте сценарий "
+                                   "PL_HOTSPOT_ON и его работу при заблокированном экране.")
+            raise RuntimeError("Android подтвердил запуск. Проверьте имя и профиль сети Wi-Fi.")
+    nmcli("connection", "up", "uuid", target)
+    return phone["name"] + " · Wi-Fi"
+
+
 def connect(address):
     try:
         phone = next((p for p in phones() if p["address"] == address), None)
@@ -177,6 +214,8 @@ def connect(address):
     if not phone:
         raise RuntimeError("Проверьте Bluetooth и сопряжение с телефоном.")
     target = phone["profile"]
+    if target and target.startswith(WAKE):
+        return wake_android(phone, target[len(WAKE):])
     if target and target.startswith(ANDROID):
         return android_connect(phone, target[len(ANDROID):])
     if not target:

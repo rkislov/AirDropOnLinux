@@ -259,13 +259,13 @@ class PhoneLink(Gtk.Application):
         android.pack_start(self.packet_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Android можно оставить в кармане. Сопрягите его с компьютером и оставьте «Bluetooth-модем» включённым. Выберите Bluetooth или сохранённую сеть с резервным подключением."), False, False, 0)
+        bt.pack_start(label("Для запуска выключенной точки установите «Phone Link Модем» на Android, выберите этот ПК и включите приём команд. Сохраните сеть на ПК и выберите «Android · Включить модем». При ограничениях Android настройте сценарий PL_HOTSPOT_ON."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
         self.target = Gtk.ComboBoxText()
         self.network_row(bt, "Подключение из меню сети", self.target, button("Сохранить", self.save_phone))
-        bt.pack_start(label("Android · Wi-Fi или Bluetooth подключает выбранную сеть, если она доступна. Иначе используется Bluetooth-модем того же телефона."), False, False, 0)
+        bt.pack_start(label("Android · Wi-Fi или Bluetooth подключает выбранную сеть, если она доступна. Иначе используется Bluetooth-модем того же телефона. Оставьте его включённым для этого режима."), False, False, 0)
         bt.pack_start(label(tether.IPHONE_HELP), False, False, 0)
         bt.pack_start(label("Режим «Автоматизация» рассчитан на сценарий включения точки доступа при соединении Bluetooth с этим ПК. Возможно переключение звука."), False, False, 0)
         self.bt_status = label()
@@ -316,6 +316,8 @@ class PhoneLink(Gtk.Application):
             self.saved = {p["address"]: p["profile"] for p in phones}
             self.target.remove_all()
             self.target.append("pan", "Bluetooth-модем (PAN)")
+            for p in profiles:
+                self.target.append(tether.WAKE + p.uuid, f"Android · Включить модем · {p.name} ({p.uuid[:8]})")
             for p in profiles:
                 self.target.append(tether.ANDROID + p.uuid, f"Android · Wi-Fi или Bluetooth · {p.name} ({p.uuid[:8]})")
             for p in profiles:
