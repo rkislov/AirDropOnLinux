@@ -9,7 +9,7 @@ BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-decl
 BuildRequires: rust rust-cargo libdbus-devel libgtk4-devel libadwaita-devel protobuf-compiler
 BuildRequires: meson gettext-tools libgtk4-gir libadwaita-gir blueprint-compiler
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon
-Requires: polkit bluez usbmuxd
+Requires: polkit bluez usbmuxd hostapd
 
 %add_findprov_skiplist %_prefix/lib/alt-phone-link/*
 %add_findreq_skiplist %_prefix/lib/alt-phone-link/*

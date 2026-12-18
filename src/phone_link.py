@@ -1,6 +1,5 @@
 #!/usr/bin/python3
 from pathlib import Path
-from integration import diagnostics, enable_icons
 import subprocess
 import sys
 from threading import Thread
@@ -11,6 +10,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk
 
 from airdrop import OwlyProcess
+from integration import diagnostics, enable_icons
 from network import tag_hotspot, wifi_profiles
 
 APP_ID = "ru.altlinux.PhoneLink"
@@ -49,6 +49,7 @@ class PhoneLink(Gtk.Application):
         self.receiver_ready = False
         self.stopping_radio = None
         self.network_busy = False
+        self.marked = set()
 
     def do_activate(self):
         if self.window is None:
@@ -166,11 +167,14 @@ class PhoneLink(Gtk.Application):
             if self.window is None:
                 return
             current = self.wifi.get_active_id()
+            self.marked = {p.uuid for p in profiles or [] if p.marked}
             self.wifi.remove_all()
             for profile in profiles or []:
                 self.wifi.append(profile.uuid, profile.name + ("  ·  модем" if profile.marked else ""))
             if current:
                 self.wifi.set_active_id(current)
+            if self.wifi.get_active() == -1 and profiles and len(profiles) == 1:
+                self.wifi.set_active(0)
             message = f"Список профилей недоступен. {error}" if error else ""
             if not error and not profiles:
                 message = "В NetworkManager пока нет сохранённых Wi‑Fi-сетей."
@@ -181,8 +185,9 @@ class PhoneLink(Gtk.Application):
 
     def update_network_controls(self):
         selected = bool(self.wifi.get_active_id()) and not self.network_busy
-        self.tag_button.set_sensitive(selected)
-        self.untag_button.set_sensitive(selected)
+        marked = self.wifi.get_active_id() in self.marked
+        self.tag_button.set_sensitive(selected and not marked)
+        self.untag_button.set_sensitive(selected and marked)
         self.reload_button.set_sensitive(not self.network_busy)
 
     def mark_hotspot(self, enabled):
@@ -219,11 +224,10 @@ class PhoneLink(Gtk.Application):
             return
 
         def send():
-            paths = files
             bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             bus.call_sync(
                 PACKET_ID, "/io/github/nozwock/Packet/Share", "org.gtk.Actions", "Activate",
-                GLib.Variant("(sava{sv})", ("send-files", [GLib.Variant("as", paths)], {})),
+                GLib.Variant("(sava{sv})", ("send-files", [GLib.Variant("as", files)], {})),
                 None, Gio.DBusCallFlags.NONE, 15000, None,
             )
 
