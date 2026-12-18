@@ -97,8 +97,10 @@ PlasmoidItem {
             for (const binding of root.overrides) {
                 if (binding.target && rows.includes(binding.target))
                     active.push(binding)
-                else
+                else {
+                    binding.when = false
                     binding.destroy()
+                }
             }
             for (const row of rows) {
                 if (!active.some(b => b.target === row))

@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QProcess>
 #include <QTimer>
+#include <QQmlContext>
 #include <QPointer>
 #include <QJsonDocument>
 #include <QQmlExtensionPlugin>
@@ -28,7 +29,10 @@ class NetworkRows : public QObject {
             meta->indexOfProperty("currentVisibleButtonIndex") >= 0)
             list = item;
         if (meta->indexOfProperty("predictableWirelessPassword") >= 0 &&
-            meta->indexOfProperty("model") >= 0 && meta->indexOfProperty("icon") >= 0) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            meta->indexOfProperty("model") >= 0 &&
+#endif
+            meta->indexOfProperty("icon") >= 0) {
             rows.append(item);
             return;
         }
@@ -37,6 +41,18 @@ class NetworkRows : public QObject {
     }
 
 public:
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Plasma 5 exposes roles on the delegate context rather than as properties.
+    Q_INVOKABLE QVariant rowModel(QObject *row) const {
+        if (!row)
+            return {};
+        if (row->metaObject()->indexOfProperty("model") >= 0)
+            return row->property("model");
+        auto context = qmlContext(row);
+        return context ? context->contextProperty("model") : QVariant();
+    }
+
+#endif
     QObject *networkList() const { return view; }
     QVariantList phones() const { return devices; }
     Q_INVOKABLE void connectPhone(const QString &address) {
@@ -45,7 +61,7 @@ public:
 
     void loadPhones(QString option = "--phones") {
         auto proc = new QProcess(this);
-        connect(proc, &QProcess::finished, this, [this, proc, option, epoch = generation](int code) {
+        connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this, proc, option, epoch = generation](int code) {
             proc->deleteLater();
             if (code || !view || epoch != generation)
                 return;
@@ -74,7 +90,7 @@ public:
     }
 
     NetworkRows() {
-        connect(&reader, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        connect(&reader, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus status) {
             auto out = reader.readAllStandardOutput();
             if (code == 0 && status == QProcess::NormalExit) {
                 profiles = QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts);
@@ -103,7 +119,7 @@ public:
                 loadPhones();
         }
         if (!rows.empty() && !opened && reader.state() == QProcess::NotRunning)
-            reader.start("/usr/bin/alt-phone-link", {"--hotspots"});
+            reader.start("/usr/bin/alt-phone-link", QStringList{"--hotspots"});
         opened = !rows.empty();
         return rows;
     }

@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-name=alt-phone-link-0.7.5
+name=alt-phone-link-0.7.6
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{BUILD,SOURCES,SPECS,RPMS,SRPMS} "$top/$name/engines" dist

@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.7.5
+Version: 0.7.6
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT
@@ -71,6 +71,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.6-alt0.1
+- Extend GNOME compatibility and ship desktop integrations across distributions.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.5-alt0.1
 - Combine 0.7.4 and 0.7.5 with trusted sharing, clipboard and folder transfer.
 

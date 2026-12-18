@@ -11,8 +11,14 @@ const rings = 'phone-hotspot-symbolic';
 
 export default class PhoneLink extends Extension {
     enable() {
-        this._panel = Main.panel.statusArea.quickSettings;
+        this._panel = Main.panel.statusArea.quickSettings ?? Main.panel.statusArea.aggregateMenu;
         this._menu = this._panel.menu;
+        // The separate network chooser on Shell 40–42 outlives the panel menu.
+        if (!Main.panel.statusArea.quickSettings)
+            this._chooser = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                this._refresh();
+                return GLib.SOURCE_CONTINUE;
+            });
         this._signal = this._menu.connect('open-state-changed', (_, open) => {
             this._stop();
             if (open) {
@@ -29,7 +35,9 @@ export default class PhoneLink extends Extension {
     _attach() {
         if (this._wifi)
             return;
-        this._wifi = this._panel._network?._wirelessToggle?.menu;
+        const network = this._panel._network;
+        this._wifi = network?._wirelessToggle?.menu ??
+            network?._devices?.wireless?.devices[0]?.item.menu;
         if (this._wifi) {
             this._phones = new PopupMenu.PopupMenuSection();
             this._wifi.addMenuItem(this._phones, 0);
@@ -48,10 +56,16 @@ export default class PhoneLink extends Extension {
         const process = Gio.Subprocess.new(['/usr/bin/alt-phone-link', option],
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
         process.communicate_utf8_async(null, null, (proc, result) => {
-            const [, output] = proc.communicate_utf8_finish(result);
-            if (generation !== this._generation || !proc.get_successful())
+            let output, phones;
+            try {
+                [, output] = proc.communicate_utf8_finish(result);
+                if (generation !== this._generation || !proc.get_successful())
+                    return;
+                phones = JSON.parse(output);
+            } catch (error) {
+                logError(error);
                 return;
-            const phones = JSON.parse(output);
+            }
             if (this._last !== output) {
                 this._last = output;
                 this._phones.removeAll();
@@ -59,8 +73,9 @@ export default class PhoneLink extends Extension {
                     const item = new PopupMenu.PopupBaseMenuItem();
                     item.add_child(new St.Icon({icon_name: rings, style_class: 'popup-menu-icon',
                         y_align: Clutter.ActorAlign.CENTER}));
-                    const lines = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
-                        x_expand: true});
+                    const lines = new St.BoxLayout('orientation' in St.BoxLayout.prototype
+                        ? {orientation: Clutter.Orientation.VERTICAL, x_expand: true}
+                        : {vertical: true, x_expand: true});
                     lines.add_child(new St.Label({text: phone.label}));
                     if (phone.details)
                         lines.add_child(new St.Label({text: phone.details, style_class: 'caption'}));
@@ -86,6 +101,20 @@ export default class PhoneLink extends Extension {
     }
 
     _refresh(reset = false) {
+        for (const device of this._panel._network?._devices?.wireless?.devices ?? []) {
+            for (const network of device._dialog?._networks ?? []) {
+                const row = network.item;
+                if (!row?._signalIcon)
+                    continue;
+                const marks = network.connections.map(p =>
+                    p.get_setting_by_name('user')?.get_data('org.altlinux.phone-link.hotspot'));
+                if (!reset && (marks.includes('yes') ||
+                    (!marks.includes('no') && phonePattern.test(network.ssidText))))
+                    row._signalIcon.icon_name = rings;
+                else if (row._signalIcon.icon_name === rings)
+                    row._sync();
+            }
+        }
         const devices = this._panel._network?._wirelessToggle?._items;
         if (!(devices instanceof Map))
             return;
@@ -125,6 +154,9 @@ export default class PhoneLink extends Extension {
     }
 
     disable() {
+        if (this._chooser)
+            GLib.Source.remove(this._chooser);
+        this._chooser = 0;
         this._stop();
         this._last = null;
         this._generation = null;
