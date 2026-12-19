@@ -22,7 +22,7 @@ public final class TransferNotice extends BroadcastReceiver {
         private final Runnable cancel;
         private final int id;
         private volatile long paused;
-        private String title = "Phone Link", message = "Передача файлов";
+        private String title = "Связка", message = "Передача файлов";
 
         Job(Context context, int id, Runnable cancel) {
             this.context = context;

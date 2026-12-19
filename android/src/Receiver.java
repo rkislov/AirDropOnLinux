@@ -54,7 +54,7 @@ public class Receiver extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, Setup.class), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, "listening")
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Phone Link Модем").setContentText(text)
+            .setContentTitle("Связка").setContentText(text)
             .setContentIntent(open).setOngoing(true).build();
     }
 

@@ -39,7 +39,7 @@ public final class Share extends Activity {
         setContentView(panel);
         address = Boot.selected(this);
         if (address == null || !Boot.permitted(this)) {
-            status.setText("Сначала откройте Phone Link и выберите сопряжённый ПК.");
+            status.setText("Сначала откройте «Связку» и выберите сопряжённый ПК.");
             return;
         }
         if ("folder".equals(getIntent().getAction())) {

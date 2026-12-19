@@ -83,7 +83,7 @@ public class Setup extends Activity {
 
     private void render() {
         panel.removeAllViews();
-        text("Phone Link · Файлы и модем", 26);
+        text("Связка · Файлы и модем", 26);
         text("Выберите один сопряжённый ПК. Приём команд по Bluetooth возобновится после перезагрузки, в том числе до ввода PIN. Возможен расход мобильного трафика.", 16);
         TextView status = text(Receiver.status, 15);
         Intent service = new Intent(this, Receiver.class);

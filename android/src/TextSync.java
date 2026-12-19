@@ -43,7 +43,7 @@ public final class TextSync extends Activity {
         if (value.length() > 0 && value.indexOf(0) < 0 && permitted(context, peer)
                 && !context.getSystemService(KeyguardManager.class).isDeviceLocked()) {
             previous = hash(raw);
-            context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Phone Link", value));
+            context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Связка", value));
             ok = true;
         }
         output.write(ok ? 'K' : 'N');

@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.altlinux.phonewake" android:versionCode="15" android:versionName="0.7.5-experimental.1">
+    package="ru.altlinux.phonewake" android:versionCode="16" android:versionName="0.7.6">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <application android:label="Phone Link Модем" android:allowBackup="false"
+    <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".Setup" android:exported="true">
             <intent-filter>
@@ -26,7 +26,7 @@
         <activity android:name=".TextSync" android:exported="false"/>
         <receiver android:name=".TransferNotice" android:exported="false"/>
         <activity android:name=".Consent" android:exported="false" android:configChanges="orientation|screenSize"/>
-        <activity android:name=".Share" android:label="Phone Link" android:exported="true"
+        <activity android:name=".Share" android:label="@string/app_name" android:exported="true"
             android:configChanges="orientation|screenSize">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
