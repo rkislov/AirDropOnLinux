@@ -1,8 +1,11 @@
-name: Publish Svyazka privacy policy
+name: Publish Svyazka website
 on:
   push:
     branches: [main]
     paths:
+      - 'docs/site/**'
+      - 'docs/rustore/screenshots/*.png'
+      - docs/rustore/icon/svyazka.png
       - docs/rustore/privacy.html
       - .github/workflows/privacy.yml
   workflow_dispatch:
@@ -26,11 +29,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Stage standalone privacy page
+      - name: Stage site and privacy policy
         run: |
-          mkdir -p _site/privacy
+          mkdir -p _site/privacy _site/screenshots
+          cp docs/site/index.html docs/site/style.css docs/site/site.js _site/
+          cp -R docs/site/assets _site/
+          cp docs/rustore/icon/svyazka.png _site/assets/icon.png
+          cp docs/rustore/screenshots/0?.png _site/screenshots/
           cp docs/rustore/privacy.html _site/privacy/index.html
-          cp docs/rustore/privacy.html _site/index.html
       - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: _site

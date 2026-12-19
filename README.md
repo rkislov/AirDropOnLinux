@@ -1,5 +1,7 @@
 # Связь с телефоном
 
+[Сайт «Связки»](https://rkislov.github.io/AirDropOnLinux/) · [Выбрать дистрибутив Linux](https://rkislov.github.io/AirDropOnLinux/#linux)
+
 GTK-приложение для Linux. В одном окне доступны режим модема iPhone и Android, AirDrop и прямой обмен файлами с Android.
 
 | Возможность | iPhone | Android |
