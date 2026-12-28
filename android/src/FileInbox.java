@@ -165,6 +165,12 @@ final class FileInbox extends Thread implements Closeable {
                         byte[] magic = new byte[4];
                         new DataInputStream(input).readFully(magic);
                         String command = new String(magic, java.nio.charset.StandardCharsets.US_ASCII);
+                        if ("SVL1".equals(command) || "SVT1".equals(command) ||
+                                "SVG1".equals(command) || "SVA1".equals(command)) {
+                            Library.serve(context, peer.getAddress(), command, input, socket,
+                                    () -> last = SystemClock.elapsedRealtime());
+                            continue;
+                        }
                         if ("SVR1".equals(command) || "SVS1".equals(command)) {
                             boolean ok = FindPhone.control(context, peer.getAddress(), "SVR1".equals(command));
                             socket.getOutputStream().write(ok ? 'K' : 'N');

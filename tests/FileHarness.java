@@ -42,6 +42,13 @@ public final class FileHarness {
                     }
                 };
             }
+            if (args[0].equals("library")) {
+                Path photo = dir.resolve("photo.jpg");
+                FileProtocol.send(s.getInputStream(), s.getOutputStream(),
+                        Collections.singletonList(new FileProtocol.Entry("Camera/photo.jpg", Files.size(photo))),
+                        i -> Files.newInputStream(photo), (file, n, fast) -> {}, local, null);
+                return;
+            }
             if (args[0].startsWith("send")) {
                 List<FileProtocol.Entry> files = Arrays.asList(
                     new FileProtocol.Entry(args[0].equals("send-tree") ? "папка/подпапка/файл.bin" : "отчёт 1.bin", -1), new FileProtocol.Entry("empty", 0));

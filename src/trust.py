@@ -43,7 +43,8 @@ def save(address, name=None, auto=False, clip=False, notify=False, ring=False):
         peers.pop(address, None)
     else:
         name = ' '.join(name.split()).replace('\\', '').replace('%', '')[:48] or address
-        peers[address] = dict(name=name, auto=auto, clip=clip, notify=notify, ring=ring)
+        sync = peers.get(address, {}).get('sync', 'off')
+        peers[address] = dict(name=name, auto=auto, clip=clip, notify=notify, ring=ring, sync=sync)
     atomic(CONFIG, json.dumps(peers, ensure_ascii=False), 0o600)
     # Script entries also work on desktops without the Python menu loader.
     for manager in ('caja', 'nautilus'):
@@ -70,3 +71,15 @@ Name=Phone Link → {name} ({address[-5:]})
 Icon=phone
 Exec=/usr/bin/alt-phone-link --quick {address} -- %F
 """, 0o700)
+
+
+def sync_mode(address):
+    return devices().get(address, {}).get("sync", "off")
+
+
+def set_sync(address, mode):
+    peers = devices()
+    if address not in peers or mode not in ("off", "photos", "all"):
+        raise ValueError("Сначала добавьте телефон в доверенные.")
+    peers[address]["sync"] = mode
+    atomic(CONFIG, json.dumps(peers, ensure_ascii=False), 0o600)

@@ -2,7 +2,7 @@
 # Arguments: target CPU, extracted ALT package tree, native Qt5 plugin, optional format
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=0.8.0
+version=0.9.0
 case "$1" in
     x86_64) deb=amd64; multi=x86_64-linux-gnu; machine=62 ;;
     aarch64) deb=arm64; multi=aarch64-linux-gnu; machine=183 ;;
@@ -20,7 +20,7 @@ mkdir -p "$root"/{etc/xdg/autostart,usr/bin,usr/lib/alt-phone-link,usr/share/{ap
 mkdir -p "$root/usr/lib/alt-phone-link/segno" "$root/usr/share/icons/hicolor/512x512/apps"
 cp src/segno/*.py src/segno/LICENSE src/segno/ORIGIN "$root/usr/lib/alt-phone-link/segno/"
 cp data/icons/svyazka.png "$root/usr/share/icons/hicolor/512x512/apps/ru.altlinux.PhoneLink.png"
-cp src/*.py src/phone.pattern "$root/usr/lib/alt-phone-link/"
+cp src/*.py src/mfusepy.LICENSE src/phone.pattern "$root/usr/lib/alt-phone-link/"
 chmod 755 "$root/usr/lib/alt-phone-link/phone_link.py"
 ln -s ../lib/alt-phone-link/phone_link.py "$root/usr/bin/alt-phone-link"
 cp data/phone-link{,-watch}.desktop "$root/etc/xdg/autostart/"
@@ -72,9 +72,10 @@ Name: alt-phone-link
 Version: $version
 Release: 1
 Summary: Phone tethering and nearby file sharing for GNOME and Plasma
-License: Apache-2.0 and MIT and BSD-3-Clause
+License: Apache-2.0 and MIT and BSD-3-Clause and ISC
 Source0: files.tar.gz
 AutoReqProv: no
+Requires: fuse3, fuse3-libs
 Requires: python3 >= 3.9, python3-gobject, gtk3, NetworkManager, NetworkManager-libnm
 Requires: python3-cryptography, bluez, bluez-libs, iproute, iw, polkit, hostapd
 Requires: glibc >= 2.34, libgcc, qt5-qtdeclarative >= 5.15, qt5-qtquickcontrols2, qt5-qtsvg
@@ -99,7 +100,7 @@ fi
 if [[ $format != rpm ]]; then
     install_plugin "$root/usr/lib/$multi"
     mkdir -p "$root/DEBIAN"
-    cat NOTICE LICENSE src/segno/LICENSE "$root/usr/share/licenses/owly/LICENSE" > "$root/usr/share/doc/alt-phone-link/copyright"
+    cat NOTICE LICENSE src/mfusepy.LICENSE src/segno/LICENSE "$root/usr/share/licenses/owly/LICENSE" > "$root/usr/share/doc/alt-phone-link/copyright"
     for script in postinst postrm; do install -m755 "$tmp/reload" "$root/DEBIAN/$script"; done
     cat > "$root/DEBIAN/control" <<CONTROL
 Package: alt-phone-link
@@ -108,7 +109,7 @@ Architecture: $deb
 Section: net
 Priority: optional
 Maintainer: Phone Link contributors <phone-link@localhost>
-Depends: python3 (>= 3.9), python3-gi, gir1.2-gtk-3.0, gir1.2-nm-1.0, network-manager, python3-cryptography, bluez, libbluetooth3, iproute2, iw, polkitd, hostapd, libc6 (>= 2.34), libgcc-s1, libstdc++6, qml-module-qtqml, qml-module-qtquick-controls2, qml-module-qtquick-layouts, qml-module-qtquick2, libqt5svg5
+Depends: fuse3, libfuse3-3, python3 (>= 3.9), python3-gi, gir1.2-gtk-3.0, gir1.2-nm-1.0, network-manager, python3-cryptography, bluez, libbluetooth3, iproute2, iw, polkitd, hostapd, libc6 (>= 2.34), libgcc-s1, libstdc++6, qml-module-qtqml, qml-module-qtquick-controls2, qml-module-qtquick-layouts, qml-module-qtquick2, libqt5svg5
 Recommends: python3-bluez
 Suggests: python3-caja, python3-nautilus
 Description: Phone tethering and nearby file sharing

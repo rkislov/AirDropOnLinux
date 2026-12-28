@@ -1,8 +1,8 @@
 Name: alt-phone-link
-Version: 0.8.0
+Version: 0.9.0
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
-License: Apache-2.0 and MIT and BSD-3-Clause
+License: Apache-2.0 and MIT and BSD-3-Clause and ISC
 Group: Networking/Other
 Source0: %name-%version.tar.gz
 BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-declarative-devel
@@ -10,6 +10,7 @@ BuildRequires: rust rust-cargo libdbus-devel
 Requires: python3 python3-module-pygobject3 libgtk+3-gir libnm-gir NetworkManager-daemon NetworkManager-bluetooth
 Requires: tun2socks >= 2.6.0
 Requires: python3-module-cryptography nautilus-python python3-module-caja python3-module-pybluez
+Requires: fuse3 libfuse3
 Requires: iw iproute2 polkit bluez usbmuxd hostapd
 
 %add_findprov_skiplist %_prefix/lib/alt-phone-link/*
@@ -72,6 +73,10 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Mon Dec 28 2026 Roman Kislov <roman@kislovs.ru> 0.9.0-alt0.1
+- Combine 0.8.1 and 0.9.0 with gallery, automatic imports and read-only FUSE access.
+
+
 * Mon Dec 28 2026 Roman Kislov <roman@kislovs.ru> 0.8.0-alt0.1
 - Add QR invitations, optional Android notifications and phone ringing.
 

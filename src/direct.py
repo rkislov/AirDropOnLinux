@@ -191,6 +191,8 @@ class FileLink:
                     block.extend(frame)
             except (OSError, ValueError):
                 self.close()
+                if getattr(self, 'wifi_only', False):
+                    raise ConnectionError('Соединение Wi-Fi потеряно.')
                 self.sock.sendall(b'F')
             else:
                 self.sock.sendall(b'K')
@@ -369,9 +371,11 @@ def send_clip(address, text):
             raise RuntimeError('На телефоне отключён обмен текстом.')
 
 
-def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None, control=None):
+def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None, control=None, *, expected=None, wifi_only=False, store=None):
     sock.settimeout(20)
     magic = read(sock, 4)
+    if expected is not None and magic != b'PLF5':
+        raise ValueError('Ожидался файл из каталога телефона.')
     import companion
     if magic in (companion.PAIR, companion.NOTICE, companion.REMOVE):
         return companion.packet(sock, magic, peer, control)
@@ -382,6 +386,8 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipb
         sock.sendall(b'K' if ok else b'N')
         return None
     entries = manifest(sock, magic)
+    if expected is not None and entries != [expected]:
+        raise ValueError('Файл на телефоне изменился. Обновите список.')
     if not confirm(entries):
         sock.sendall(b'N')
         return []
@@ -401,6 +407,9 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipb
     total = 0
     with closing(FileLink(sock)) as link:
         link.negotiate()
+        if wifi_only and not link.wifi:
+            raise ConnectionError('Ожидание общей сети Wi-Fi.')
+        link.wifi_only = wifi_only
         for index, (name, size) in enumerate(entries, 1):
             title = f"{index}/{len(entries)} · {name}"
             key = hashlib.sha256(f'{peer}:{size}:{name}'.encode()).hexdigest()
@@ -444,7 +453,7 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipb
                     raise ValueError('Ошибка проверки размера или SHA-256.')
                 dest.flush()
                 os.fsync(dest.fileno())
-                saved.append(publish(part, folder, name))
+                saved.append(store(part, name, digest.hexdigest()) if store else publish(part, folder, name))
             part.unlink()
             sock.sendall(b'K')
     return saved

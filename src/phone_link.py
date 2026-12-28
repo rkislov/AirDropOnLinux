@@ -16,6 +16,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 
+import gallery
 import continuity
 import tether
 import relay
@@ -85,6 +86,7 @@ class PhoneLink(Gtk.Application, Exchange):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         self.setup_exchange()
+        self.sync = gallery.Sync(self)
         bus = self.get_dbus_connection()
         if bus:
             info = Gio.DBusNodeInfo.new_for_xml(
@@ -110,6 +112,8 @@ class PhoneLink(Gtk.Application, Exchange):
             print(error, file=sys.stderr)
 
     def prepare_sleep(self, bus, sender, path, interface, signal, parameters):
+        if not parameters.unpack()[0]:
+            self.sync.wake()
         if self.internet:
             self.internet.prepare_sleep(parameters.unpack()[0])
 
@@ -293,7 +297,7 @@ class PhoneLink(Gtk.Application, Exchange):
         self.window.set_titlebar(header)
 
         self.tabs = tabs = Gtk.Notebook(tab_pos=Gtk.PositionType.LEFT)
-        header.set_subtitle("Android и Linux   ·   0.8.0")
+        header.set_subtitle("Android и Linux   ·   0.9.0")
         self.window.add(tabs)
         internet = self.page(tabs, "Режим модема")
         internet.pack_start(label("Ищите значок колец в меню Wi-Fi. Телефоны определяются по имени сети. Для сохранённых сетей можно изменить отметку вручную."), False, False, 0)
@@ -370,6 +374,7 @@ class PhoneLink(Gtk.Application, Exchange):
         search.add(button('Остановить звук', lambda _: self.locate(False)))
         android.pack_start(search, False, False, 0)
         self.reload_ring()
+        android.pack_start(button("Мой телефон  ·  Галерея и файлы", lambda _: tabs.set_current_page(5)), False, False, 0)
         android.pack_start(label('Включите поиск и уведомления на обоих устройствах. Для передачи файлов с ускорением оставьте Wi-Fi включённым.'), False, False, 0)
         self.file_status = label()
         android.pack_start(self.file_status, False, False, 0)
@@ -406,6 +411,9 @@ class PhoneLink(Gtk.Application, Exchange):
                                 self.join_button.set_sensitive(bool(combo.get_active_id())))
         self.network_row(checks, "Доступные сохранённые сети модемов", self.probe_wifi, self.join_button)
         self.update_network_controls()
+        checks.pack_start(Gtk.LinkButton.new_with_label("https://github.com/rkislov/AirDropOnLinux/releases/latest",
+                          "Проверить обновления на GitHub · 0.9.0"), False, False, 0)
+        self.gallery = gallery.Gallery(self, self.page(tabs, "Мой телефон"))
         self.window.show_all()
         tabs.set_current_page(2)
         self.set_pending([])
@@ -904,6 +912,7 @@ class PhoneLink(Gtk.Application, Exchange):
         self.update_airdrop_controls()
 
     def close_window(self, _):
+        self.sync.view = None
         self.stop_clip()
         self.stop_airdrop()
         self.pending = []

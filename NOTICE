@@ -15,3 +15,7 @@ Copyright 2026 Кислов Роман Сергеевич, Кислова Али
 QR encoding on Linux uses Segno 1.6.6 by Lars Heuer (BSD-3-Clause).
 See src/segno/LICENSE and src/segno/ORIGIN.
 QR decoding on Android uses ZXing Core 3.5.3 (Apache-2.0).
+
+Read-only file access on Linux uses mfusepy 3.1.0, ISC license.
+See src/mfusepy.py and src/mfusepy.LICENSE. Source https://pypi.org/project/mfusepy/3.1.0/
+Wheel SHA-256 e96affd78ca38aef70846bd115aa6ad1ee7a11de5c7e71abeb29e8f4caab0f32

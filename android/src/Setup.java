@@ -13,7 +13,7 @@ public class Setup extends Activity {
     private ScrollView scroll;
     private boolean hero, dark, pairing;
     private int ink, accent, surface;
-    private String progress;
+    private String progress, pickerPeer;
     private boolean requested;
 
     private String[] missingPermissions() {
@@ -59,7 +59,7 @@ public class Setup extends Activity {
         params.bottomMargin = dp(14);
         root.addView(panel, params);
         if (top) {
-            TextView mark = text("С В Я З К А     /     0.8.0", 13);
+            TextView mark = text("С В Я З К А     /     0.9.0", 13);
             mark.setTextColor(0xff79efd2);
             mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         }
@@ -97,6 +97,7 @@ public class Setup extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) pickerPeer = state.getString("pickerPeer");
         dark = (getResources().getConfiguration().uiMode & 48) == 32;
         ink = dark ? 0xffe2eff7 : 0xff18364b;
         accent = dark ? 0xff7be9ce : 0xff086154;
@@ -113,6 +114,11 @@ public class Setup extends Activity {
         int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : light, light);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("pickerPeer", pickerPeer);
+        super.onSaveInstanceState(state);
     }
 
     @Override protected void onResume() {
@@ -135,6 +141,16 @@ public class Setup extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == 4) {
+            if (result == RESULT_OK && data != null) {
+                try { Library.add(this, pickerPeer, data.getData()); }
+                catch (java.io.IOException e) { toast(e.getMessage()); }
+                catch (RuntimeException e) { toast("Нет доступа к папке. Выберите локальный каталог заново."); }
+            }
+            pickerPeer = null;
+            render();
+            return;
+        }
         if (request != 3 || result != RESULT_OK || data == null || pairing) return;
         String qr = data.getStringExtra("qr");
         if (qr == null || !qr.matches("SVZ1[|](?:[0-9A-F]{2}:){5}[0-9A-F]{2}[|][0-9a-f]{32}")) {
@@ -175,7 +191,8 @@ public class Setup extends Activity {
 
     private void select(String peer) {
         if (peer == null || !peer.equals(Boot.selected(this))) {
-            Boot.settings(this).edit().remove("autoFiles").remove("clipboard").remove("internet")
+            Library.remove(this, null);
+            Boot.settings(this).edit().remove("mutedApps").remove("autoFiles").remove("clipboard").remove("internet")
                     .remove("wifi").remove("notify").remove("detail").remove("ring").putString("peer", peer).apply();
             FindPhone.stop(this);
             stopService(new Intent(this, Receiver.class));
@@ -224,7 +241,11 @@ public class Setup extends Activity {
         boolean bluetooth = ready && adapter != null && adapter.isEnabled();
         String name = saved == null || !bluetooth ? null : adapter.getRemoteDevice(saved).getName();
         card(saved == null ? "Телефон и Linux" : (name == null ? "Мой компьютер" : name), true);
-        if (saved != null) text(saved + "   ·   Автозапуск", 15);
+        if (saved != null) {
+            text(saved + "   ·   Автозапуск", 15);
+            if (bluetooth && adapter.getRemoteDevice(saved).getBondState() != BluetoothDevice.BOND_BONDED)
+                text("Сопряжение потеряно. Повторите подключение по QR-коду.", 15);
+        }
         if (progress != null) text(progress, 16);
         if (pairing) return;
         if (!ready) text("Для связи нужны Bluetooth и уведомления о входящих запросах.", 16);
@@ -250,6 +271,23 @@ public class Setup extends Activity {
                     android.net.Uri.parse("package:" + getPackageName()))));
         }
         if (saved != null) {
+            card("Мои папки на ПК", false);
+            text("Выбранный ПК сможет читать файлы и вложенные папки, включая новые снимки, даже при заблокированном экране после первого ввода PIN. Удалять оригиналы с ПК нельзя.", 15);
+            for (String tree : Library.roots(this, saved)) {
+                String folder = Library.label(android.net.Uri.parse(tree));
+                button("Закрыть доступ · " + folder, () -> {
+                    Library.remove(this, tree);
+                    render();
+                    toast("Доступ закрыт. Ранее сделанные копии останутся на ПК.");
+                });
+            }
+            button("Открыть папку для ПК", () -> {
+                pickerPeer = saved;
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4);
+            });
+            text("Для галереи выберите DCIM или Camera. На ПК откройте «Мой телефон» и нажмите «Обновить».", 15);
             card("Найти телефон", false);
             access("ring", "Разрешить звуковой сигнал с ПК", saved);
             text("Мелодия звонка прозвучит до 25 секунд с текущей громкостью. Остановить её можно в уведомлении.", 15);
@@ -259,6 +297,7 @@ public class Setup extends Activity {
             access("notify", "Показывать на этом компьютере", saved);
             if (enabled("notify", saved)) {
                 if (!Mirror.granted(this)) text("Для чтения уведомлений включите системный доступ «Связки».", 15);
+                button("Выбрать приложения из недавних", () -> Mirror.filters(this, saved));
                 access("detail", "Добавлять текст публичных уведомлений", saved);
                 text("Текст может содержать личные данные и остаться в истории уведомлений ПК.", 14);
             }

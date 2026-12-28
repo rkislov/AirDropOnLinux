@@ -190,6 +190,8 @@ class Exchange:
                 if peer == self.clip_peer and (remove or not clip.get_active()):
                     self.stop_clip()
                 self.reload_ring()
+                self.sync.update()
+                self.gallery.reload()
                 changed()
                 status.set_text('Доверие отозвано' if remove else 'Настройки сохранены')
             except (OSError, ValueError) as error:
@@ -364,6 +366,7 @@ class Exchange:
                         return
                     if peer not in trust.devices():
                         trust.save(peer, 'Android ' + peer[-5:])
+                    self.gallery.reload()
                     self.show_file_status('Подключён телефон · ' + peer)
                 else:
                     if not trust.allowed(peer, 'notify'):

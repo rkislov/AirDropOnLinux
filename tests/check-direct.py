@@ -43,6 +43,31 @@ with tempfile.TemporaryDirectory() as tmp:
     paths = [root / 'отчёт 1.bin', root / 'empty']
     paths[0].write_bytes(data)
     paths[1].touch()
+    import phone_files
+    import trust
+    trust.CONFIG = root / 'config/app/trust.json'
+    trust.DATA = root / 'data'
+    mobile = '01:02:03:04:05:06'
+    trust.save(mobile, 'Test')
+    trust.set_sync(mobile, 'photos')
+    (phone / 'photo.jpg').write_bytes(data)
+    photo = phone_files.Item('a'*64, 'Camera/photo.jpg', len(data), 1000, True)
+    transfers = []
+
+    @contextmanager
+    def library_channel(address, command, items):
+        assert address == mobile and command == b'SVA1' and items == [photo]
+        with peer('library') as link:
+            yield link
+
+    with patch('phone_files.channel', library_channel), patch('direct.on_link', return_value=True), patch('pathlib.Path.home', return_value=root):
+        importer = phone_files.Importer(mobile)
+        assert importer.sync([photo], lambda *args: transfers.append(args[-1])) == (1, False)
+        assert transfers and all(transfers)
+        assert importer.known(photo).read_bytes() == data
+        assert importer.sync([photo]) == (0, False)
+    (phone / 'photo.jpg').unlink()
+    print('Java to Linux Wi-Fi-only import and duplicate suppression OK')
     with peer('reject') as link:
         try:
             direct.send(link, paths)
