@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.altlinux.phonewake" android:versionCode="18" android:versionName="0.9.0">
+    package="ru.altlinux.phonewake" android:versionCode="19" android:versionName="0.10.0">
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider android:name=".ClipProvider" android:authorities="ru.altlinux.phonewake.clip"
+            android:exported="false" android:grantUriPermissions="true"/>
+        <activity android:name=".Webcam" android:exported="false"/>
         <activity android:name=".Scan" android:exported="false"/>
         <receiver android:name=".FindPhone" android:exported="false"/>
         <service android:name=".Mirror" android:label="Связка" android:exported="false"

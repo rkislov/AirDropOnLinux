@@ -2,7 +2,7 @@
 # Arguments: target CPU, extracted ALT package tree, native Qt5 plugin, optional format
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=0.9.0
+version=0.10.0
 case "$1" in
     x86_64) deb=amd64; multi=x86_64-linux-gnu; machine=62 ;;
     aarch64) deb=arm64; multi=aarch64-linux-gnu; machine=183 ;;
@@ -111,7 +111,7 @@ Priority: optional
 Maintainer: Phone Link contributors <phone-link@localhost>
 Depends: fuse3, libfuse3-3, python3 (>= 3.9), python3-gi, gir1.2-gtk-3.0, gir1.2-nm-1.0, network-manager, python3-cryptography, bluez, libbluetooth3, iproute2, iw, polkitd, hostapd, libc6 (>= 2.34), libgcc-s1, libstdc++6, qml-module-qtqml, qml-module-qtquick-controls2, qml-module-qtquick-layouts, qml-module-qtquick2, libqt5svg5
 Recommends: python3-bluez
-Suggests: python3-caja, python3-nautilus
+Suggests: v4l2loopback-dkms, python3-caja, python3-nautilus
 Description: Phone tethering and nearby file sharing
  NetworkManager menus for GNOME and Plasma, Owly and direct Android transfers.
 CONTROL

@@ -7,7 +7,7 @@ icondir = $(prefix)/share/icons/hicolor/scalable/status
 install:
 	install -d "$(DESTDIR)$(libdir)" "$(DESTDIR)$(prefix)/bin" "$(DESTDIR)$(appdir)"
 	install -m 755 src/phone_link.py "$(DESTDIR)$(libdir)/phone_link.py"
-	install -m 644 src/airdrop.py src/network.py src/tether.py src/sdp.py src/wake.py src/relay.py src/routing.py src/continuity.py src/integration.py src/discovery.py src/sharing.py src/gallery.py src/phone_mount.py src/phone_files.py src/mfusepy.py src/mfusepy.LICENSE src/companion.py src/direct.py src/trust.py src/exchange.py src/p2p.py src/phone.pattern "$(DESTDIR)$(libdir)"
+	install -m 644 src/airdrop.py src/network.py src/tether.py src/sdp.py src/wake.py src/relay.py src/routing.py src/continuity.py src/integration.py src/discovery.py src/sharing.py src/gallery.py src/webcam.py src/phone_mount.py src/phone_files.py src/mfusepy.py src/mfusepy.LICENSE src/companion.py src/direct.py src/trust.py src/exchange.py src/p2p.py src/phone.pattern "$(DESTDIR)$(libdir)"
 	install -d "$(DESTDIR)$(libdir)/segno"
 	install -m 644 src/segno/*.py src/segno/LICENSE src/segno/ORIGIN "$(DESTDIR)$(libdir)/segno/"
 	install -Dm 644 data/icons/svyazka.png "$(DESTDIR)$(prefix)/share/icons/hicolor/512x512/apps/ru.altlinux.PhoneLink.png"

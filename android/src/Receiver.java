@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class Receiver extends Service {
     private static final UUID SERVICE = UUID.fromString("aba2eb4f-2bc6-4f69-8e04-7d667738bdf1");
     private static final String REQUESTS = "hotspot-requests";
+    static volatile boolean running;
     static volatile String status = "Приём выключен";
     private final Handler timer = new Handler(Looper.getMainLooper());
     private volatile String peer;
@@ -69,6 +70,7 @@ public class Receiver extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("listening", "Приём по Bluetooth", NotificationManager.IMPORTANCE_LOW));
         startForeground(1, notice("Разрешён ПК " + address));
+        running = true;
         if (worker == null) {
             worker = new Thread(this::listen, "PhoneLink");
             worker.start();
@@ -176,6 +178,7 @@ public class Receiver extends Service {
         close(current);
         close(server);
         if (worker != null) worker.interrupt();
+        running = false;
         status = "Приём выключен";
         FindPhone.stop(this);
         super.onDestroy();

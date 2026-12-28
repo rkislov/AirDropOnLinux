@@ -17,6 +17,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 
 import gallery
+import webcam
 import continuity
 import tether
 import relay
@@ -297,7 +298,7 @@ class PhoneLink(Gtk.Application, Exchange):
         self.window.set_titlebar(header)
 
         self.tabs = tabs = Gtk.Notebook(tab_pos=Gtk.PositionType.LEFT)
-        header.set_subtitle("Android и Linux   ·   0.9.0")
+        header.set_subtitle("Android и Linux   ·   0.10.0")
         self.window.add(tabs)
         internet = self.page(tabs, "Режим модема")
         internet.pack_start(label("Ищите значок колец в меню Wi-Fi. Телефоны определяются по имени сети. Для сохранённых сетей можно изменить отметку вручную."), False, False, 0)
@@ -412,8 +413,9 @@ class PhoneLink(Gtk.Application, Exchange):
         self.network_row(checks, "Доступные сохранённые сети модемов", self.probe_wifi, self.join_button)
         self.update_network_controls()
         checks.pack_start(Gtk.LinkButton.new_with_label("https://github.com/rkislov/AirDropOnLinux/releases/latest",
-                          "Проверить обновления на GitHub · 0.9.0"), False, False, 0)
+                          "Проверить обновления на GitHub · 0.10.0"), False, False, 0)
         self.gallery = gallery.Gallery(self, self.page(tabs, "Мой телефон"))
+        self.camera = webcam.Panel(self, self.page(tabs, "Веб-камера"))
         self.window.show_all()
         tabs.set_current_page(2)
         self.set_pending([])
@@ -523,6 +525,7 @@ class PhoneLink(Gtk.Application, Exchange):
 
     def hide_receiver(self, *_):
         self.stop_clip()
+        self.camera.stop()
         if self.keep_running.get_active() and self.receiver_ready and not self.prompts:
             self.window.hide()
             self.send_notification("receiver", Gio.Notification.new(
@@ -731,7 +734,8 @@ class PhoneLink(Gtk.Application, Exchange):
         def receive():
             with link:
                 address = inbox.peer(device, link)
-                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(job), address, self.accept_clip, self.accept_control)
+                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(job), address, self.accept_clip, self.accept_control,
+                                      handoff=self.accept_handoff)
 
         def finished(paths, error):
             inbox.active = None
@@ -914,6 +918,7 @@ class PhoneLink(Gtk.Application, Exchange):
     def close_window(self, _):
         self.sync.view = None
         self.stop_clip()
+        self.camera.stop()
         self.stop_airdrop()
         self.pending = []
         self.window = None

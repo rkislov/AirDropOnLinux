@@ -1,13 +1,38 @@
 """Desktop controls for trust, foreground clipboard sharing and file notifications."""
 import hashlib
 from pathlib import Path
+from urllib.parse import urlsplit
 from threading import Event
 import time
-from gi.repository import Gio, GLib, Gtk, Gdk
+from gi.repository import Gio, GLib, Gtk, Gdk, GdkPixbuf
 import direct
 import companion
 import tether
 import trust
+
+
+def web_link(text):
+    if not text.isascii() or any(ord(c) < 33 or ord(c) == 127 or c == '\\' for c in text):
+        return False
+    try:
+        parts = urlsplit(text)
+        return bool(parts.scheme in ('https', 'http') and parts.hostname and parts.username is None
+                    and '%' not in parts.netloc and parts.port != 0)
+    except ValueError:
+        return False
+
+
+def png_bytes(image):
+    width, height = image.get_width(), image.get_height()
+    if max(width, height) > 2048:
+        scale = 2048 / max(width, height)
+        image = image.scale_simple(max(1, int(width * scale)), max(1, int(height * scale)),
+                                   GdkPixbuf.InterpType.BILINEAR)
+    ok, raw = image.save_to_bufferv('png', [], [])
+    if not ok:
+        raise ValueError('Не удалось создать PNG.')
+    direct.check_png(raw)
+    return bytes(raw)
 
 
 class Job:
@@ -154,9 +179,10 @@ class Exchange:
         box.add(select)
         auto = Gtk.CheckButton(label='Принимать файлы без подтверждения')
         clip = Gtk.CheckButton(label='Разрешить приём и отправку текста буфера')
+        images = Gtk.CheckButton(label='Передавать картинки буфера до 4 МиБ')
         notify = Gtk.CheckButton(label='Показывать уведомления телефона на ПК')
         ring = Gtk.CheckButton(label='Разрешить поиск телефона со звуком')
-        for widget in (auto, clip, notify, ring):
+        for widget in (auto, clip, images, notify, ring):
             box.add(widget)
         box.add(label('Сохранение добавит телефон в меню Nautilus, Caja и Dolphin. Автоприём и буфер включайте только для личных устройств.'))
         status = label('Поиск телефонов…')
@@ -165,6 +191,7 @@ class Exchange:
             item = trust.devices().get(select.get_active_id(), {})
             auto.set_active(bool(item.get('auto')))
             clip.set_active(bool(item.get('clip')))
+            images.set_active(bool(item.get("images")))
             notify.set_active(bool(item.get('notify')))
             ring.set_active(bool(item.get('ring')))
             status.set_text('Доверенный телефон' if item else 'Доверие не установлено')
@@ -186,12 +213,13 @@ class Exchange:
                 return
             try:
                 trust.save(peer, None if remove else names[peer], auto.get_active(), clip.get_active(),
-                           notify.get_active(), ring.get_active())
-                if peer == self.clip_peer and (remove or not clip.get_active()):
+                           notify.get_active(), ring.get_active(), images.get_active())
+                if peer == self.clip_peer and (remove or not (clip.get_active() or images.get_active())):
                     self.stop_clip()
                 self.reload_ring()
                 self.sync.update()
                 self.gallery.reload()
+                self.camera.reload()
                 changed()
                 status.set_text('Доверие отозвано' if remove else 'Настройки сохранены')
             except (OSError, ValueError) as error:
@@ -200,16 +228,16 @@ class Exchange:
         row.add(button('Доверять и сохранить', lambda _: save(False)))
         row.add(button('Отозвать доверие', lambda _: save(True)))
         box.add(row)
-        box.add(label('Синхронизация отправляет скопированный текст, включая возможные пароли. Остановится при закрытии окна.'))
+        box.add(label('Синхронизация передаёт выбранные типы данных, включая возможные пароли. Остановится при закрытии окна.'))
         row = Gtk.Box(spacing=8)
         def sync(once):
             peer = select.get_active_id()
-            if not trust.allowed(peer, 'clip'):
-                status.set_text('Разрешите обмен текстом и сохраните настройки.')
+            if not (trust.allowed(peer, 'clip') or trust.allowed(peer, 'images')):
+                status.set_text('Выберите текст или картинки и сохраните настройки.')
                 return
             clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             if once:
-                clipboard.request_text(lambda c, value, *_: self.push_clip(peer, value, True))
+                self.read_clip(clipboard, peer, True)
                 status.set_text('Читаем буфер…')
             else:
                 self.stop_clip()
@@ -217,7 +245,7 @@ class Exchange:
                 self.clip_handler = clipboard.connect('owner-change', self.clip_changed)
                 status.set_text('Синхронизация включена до закрытия основного окна')
                 self.show_file_status('Буфер синхронизируется с ' + names[peer])
-        row.add(button('Отправить текст', lambda _: sync(True)))
+        row.add(button('Отправить буфер', lambda _: sync(True)))
         row.add(button('Синхронизировать', lambda _: sync(False)))
         row.add(button('Стоп', lambda _: (self.stop_clip(), status.set_text('Синхронизация остановлена'))))
         box.add(row)
@@ -234,44 +262,126 @@ class Exchange:
         self.clip_handler = self.clip_peer = None
 
     def clip_changed(self, clipboard, *_):
-        peer = self.clip_peer
-        clipboard.request_text(lambda c, value, *_: self.push_clip(peer, value, False))
+        self.read_clip(clipboard, self.clip_peer, False)
+
+    def read_clip(self, clipboard, peer, once):
+        def image_ready(c, image, *_):
+            if image is not None and trust.allowed(peer, 'images'):
+                try:
+                    self.push_clip(peer, png_bytes(image), once)
+                except (ValueError, GLib.Error) as error:
+                    self.notify_user('clip', 'Изображение не отправлено', str(error))
+            elif trust.allowed(peer, 'clip'):
+                c.request_text(lambda _, value, *a: self.push_clip(peer, value, once))
+            elif once:
+                self.notify_user('clip', 'Нет доступной картинки')
+        if trust.allowed(peer, 'images'):
+            clipboard.request_image(image_ready)
+        else:
+            image_ready(clipboard, None)
 
     def push_clip(self, peer, value, once):
-        if not value or not trust.allowed(peer, 'clip') or (not once and peer != self.clip_peer):
+        image = isinstance(value, bytes)
+        permission = 'images' if image else 'clip'
+        def enabled():
+            return trust.allowed(peer, permission) and (once or peer == self.clip_peer)
+        if not value or not enabled():
             return
-        digest = hashlib.sha256(value.encode()).digest()
+        digest = hashlib.sha256(value if image else value.encode()).digest()
         if not once and digest == self.clip_hash:
             return
         self.clip_hash = digest
         def send():
-            if not trust.allowed(peer, 'clip') or (not once and peer != self.clip_peer):
+            if not enabled():
                 return
             if not any(item['address'] == peer for item in tether.phones()):
                 raise RuntimeError('Телефон недоступен')
             direct.send_clip(peer, value)
         def finished(_, error):
             if error or once:
-                self.notify_user('clip', 'Phone Link · Буфер', error or 'Текст отправлен')
+                self.notify_user('clip', 'Связка · Буфер', error or 'Буфер отправлен')
             self.release()
         self.hold()
         self.background(send, finished)
 
     def accept_clip(self, address, text):
-        if not trust.allowed(address, 'clip'):
+        image = isinstance(text, bytes)
+        key = 'images' if image else 'clip'
+        if not trust.allowed(address, key):
             return False
         done, result = Event(), []
         def apply():
-            if not done.is_set() and trust.allowed(address, 'clip'):
-                self.clip_hash = hashlib.sha256(text.encode()).digest()
-                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
-                self.notify_user('clip', 'Текст скопирован с телефона', address)
+            try:
+                if done.is_set() or not trust.allowed(address, key):
+                    return
+                target = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                if image:
+                    direct.check_png(text)
+                    loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+                    loader.write(text)
+                    loader.close()
+                    pixbuf = loader.get_pixbuf()
+                    if pixbuf is None:
+                        return
+                    self.clip_hash = hashlib.sha256(png_bytes(pixbuf)).digest()
+                    target.set_image(pixbuf)
+                else:
+                    self.clip_hash = hashlib.sha256(text.encode()).digest()
+                    target.set_text(text, -1)
+                self.notify_user('clip', 'Скопировано с телефона', address)
                 result.append(True)
-            done.set()
+            except (ValueError, GLib.Error):
+                pass
+            finally:
+                done.set()
         GLib.idle_add(apply)
         done.wait(8)
         done.set()
         return bool(result)
+
+    def accept_handoff(self, address, text):
+        if address not in trust.devices() or getattr(self, 'handoff', None):
+            return False
+        def show():
+            if address not in trust.devices() or getattr(self, 'handoff', None):
+                return
+            dialog = Gtk.Dialog(title='Продолжить на ПК', transient_for=self.window)
+            self.handoff = dialog
+            dialog.set_application(self)
+            box = dialog.get_content_area()
+            box.set_border_width(18)
+            box.set_spacing(12)
+            box.add(self.label('С телефона · ' + address))
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_size_request(430, 160)
+            preview = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            preview.get_buffer().set_text(text)
+            scroll.add(preview)
+            box.add(scroll)
+            dialog.add_button('Отклонить', Gtk.ResponseType.CANCEL)
+            dialog.add_button('Копировать', Gtk.ResponseType.APPLY)
+            if web_link(text):
+                box.add(self.label('Сайт · ' + urlsplit(text).hostname))
+                dialog.add_button('Открыть в браузере', Gtk.ResponseType.OK)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            def respond(_, answer):
+                dialog.destroy()
+                if address not in trust.devices():
+                    return
+                if answer == Gtk.ResponseType.OK and web_link(text):
+                    try:
+                        Gio.AppInfo.launch_default_for_uri(text, None)
+                    except GLib.Error as error:
+                        self.notify_user('clip', 'Не удалось открыть ссылку', str(error))
+                elif answer == Gtk.ResponseType.APPLY:
+                    self.clip_hash = hashlib.sha256(text.encode()).digest()
+                    Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+            dialog.connect('response', respond)
+            dialog.connect('destroy', lambda *_: setattr(self, 'handoff', None))
+            dialog.show_all()
+            dialog.present()
+        GLib.idle_add(show)
+        return True
 
     def pairing(self, *_):
         from gi.repository import GdkPixbuf
@@ -367,6 +477,7 @@ class Exchange:
                     if peer not in trust.devices():
                         trust.save(peer, 'Android ' + peer[-5:])
                     self.gallery.reload()
+                    self.camera.reload()
                     self.show_file_status('Подключён телефон · ' + peer)
                 else:
                     if not trust.allowed(peer, 'notify'):

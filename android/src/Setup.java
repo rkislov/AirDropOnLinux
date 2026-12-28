@@ -59,7 +59,7 @@ public class Setup extends Activity {
         params.bottomMargin = dp(14);
         root.addView(panel, params);
         if (top) {
-            TextView mark = text("С В Я З К А     /     0.9.0", 13);
+            TextView mark = text("С В Я З К А     /     0.10.0", 13);
             mark.setTextColor(0xff79efd2);
             mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         }
@@ -123,6 +123,9 @@ public class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // An update can leave the background service stopped until the app is visible.
+        if (!Receiver.running && Boot.permitted(this) && Boot.selected(this) != null)
+            Boot.restore(this);
         render();
         if (!requested && !Boot.settings(this).getBoolean("askedFileWifi72", false)) {
             String[] missing = missingPermissions();
@@ -191,8 +194,9 @@ public class Setup extends Activity {
 
     private void select(String peer) {
         if (peer == null || !peer.equals(Boot.selected(this))) {
+            ClipProvider.clear();
             Library.remove(this, null);
-            Boot.settings(this).edit().remove("mutedApps").remove("autoFiles").remove("clipboard").remove("internet")
+            Boot.settings(this).edit().remove("mutedApps").remove("autoFiles").remove("clipboard").remove("images").remove("internet")
                     .remove("wifi").remove("notify").remove("detail").remove("ring").putString("peer", peer).apply();
             FindPhone.stop(this);
             stopService(new Intent(this, Receiver.class));
@@ -224,6 +228,7 @@ public class Setup extends Activity {
         option(title, enabled(key, peer)).setOnCheckedChangeListener((box, on) -> {
             if (!peer.equals(Boot.selected(this))) return;
             android.content.SharedPreferences.Editor edit = Boot.settings(this).edit().putString(key, on ? peer : null);
+            if (!on && key.equals("images")) ClipProvider.clear();
             if (!on && key.equals("notify")) edit.remove("detail");
             if (!on && key.equals("internet")) edit.remove("wifi");
             edit.apply();
@@ -304,12 +309,17 @@ public class Setup extends Activity {
             if (enabled("notify", saved) || Mirror.granted(this))
                 button("Доступ к уведомлениям Android", () -> startActivity(new Intent(
                         android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-            card("Файлы и текст", false);
+            card("Веб-камера", false);
+            text("Видео без звука для выбранного ПК. Держите экран открытым.", 15);
+            button("Открыть камеру", () -> startActivity(new Intent(this, Webcam.class)));
+            card("Файлы и буфер обмена", false);
             access("autoFiles", "Принимать файлы без подтверждения", saved);
             access("clipboard", "Разрешить обмен текстом буфера", saved);
+            access("images", "Обмен картинками буфера до 4 МиБ", saved);
+            text("Для ссылки или заметки выберите «Поделиться» → «Связка» → «Продолжить на ПК».", 15);
             button("Синхронизация буфера", () -> {
-                if (TextSync.permitted(this, saved)) startActivity(new Intent(this, TextSync.class));
-                else toast("Сначала разрешите обмен текстом.");
+                if (enabled("clipboard", saved) || enabled("images", saved)) startActivity(new Intent(this, TextSync.class));
+                else toast("Сначала разрешите обмен текстом или картинками.");
             });
         }
         if (bluetooth) {

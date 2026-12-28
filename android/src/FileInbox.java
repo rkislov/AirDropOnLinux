@@ -176,8 +176,9 @@ final class FileInbox extends Thread implements Closeable {
                             socket.getOutputStream().write(ok ? 'K' : 'N');
                             continue;
                         }
-                        if (java.nio.ByteBuffer.wrap(magic).getInt() == TextSync.MAGIC) {
-                            TextSync.receive(context, peer.getAddress(), input, socket.getOutputStream());
+                        int type = java.nio.ByteBuffer.wrap(magic).getInt();
+                        if (type == TextSync.MAGIC || type == TextSync.IMAGE) {
+                            TextSync.receive(context, peer.getAddress(), type, input, socket.getOutputStream());
                             continue;
                         }
                         input.unread(magic);

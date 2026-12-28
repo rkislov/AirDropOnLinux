@@ -1,5 +1,5 @@
 Name: alt-phone-link
-Version: 0.9.0
+Version: 0.10.0
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
 License: Apache-2.0 and MIT and BSD-3-Clause and ISC
@@ -73,6 +73,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Tue Dec 29 2026 Roman Kislov <roman@kislovs.ru> 0.10.0-alt0.1
+- Add image clipboard, link and note handoff, Android video and optional V4L2 output.
+
 * Mon Dec 28 2026 Roman Kislov <roman@kislovs.ru> 0.9.0-alt0.1
 - Combine 0.8.1 and 0.9.0 with gallery, automatic imports and read-only FUSE access.
 

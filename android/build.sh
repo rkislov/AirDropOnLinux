@@ -23,6 +23,6 @@ javac -classpath "$zxing" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$p
 "$tools/aapt2" link "$tmp/res.zip" -A "$tmp/assets" -I "$platform" --manifest android/AndroidManifest.xml -o "$tmp/base.apk"
 (cd "$tmp" && zip -q -0 base.apk classes.dex)
 "$tools/zipalign" -f 4 "$tmp/base.apk" "$tmp/aligned.apk"
-out=dist/Svyazka-0.9.0.apk
+out=dist/Svyazka-0.10.0.apk
 "$tools/apksigner" sign --ks "$PHONE_LINK_KEYSTORE" --out "$out" "$tmp/aligned.apk"
 "$tools/apksigner" verify --verbose "$out"

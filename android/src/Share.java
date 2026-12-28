@@ -19,7 +19,7 @@ public final class Share extends Activity {
     private volatile boolean closed;
     private volatile long last;
     private TextView status;
-    private Button action;
+    private Button action, picture;
     private String address;
 
     @Override protected void onCreate(Bundle state) {
@@ -33,6 +33,9 @@ public final class Share extends Activity {
         action.setText("Закрыть");
         action.setOnClickListener(v -> finish());
         panel.addView(action);
+        picture = new Button(this);
+        picture.setVisibility(android.view.View.GONE);
+        panel.addView(picture);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(status);
         panel.addView(scroll);
@@ -67,6 +70,19 @@ public final class Share extends Activity {
     }
 
     private void prepare(Intent data) {
+        if (Intent.ACTION_SEND.equals(data.getAction()) && !data.hasExtra(Intent.EXTRA_STREAM)
+                && data.getCharSequenceExtra(Intent.EXTRA_TEXT) != null
+                && (data.getClipData() == null || data.getClipData().getItemAt(0).getUri() == null)) {
+            String text = data.getCharSequenceExtra(Intent.EXTRA_TEXT).toString().trim();
+            if (text.isEmpty() || text.indexOf(0) >= 0 || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65535) {
+                status.setText("Выберите непустой текст до 65535 байт");
+                return;
+            }
+            status.setText("Отправить на " + address + "?\n\n" + text);
+            action.setText("Продолжить на ПК");
+            action.setOnClickListener(v -> forward(text));
+            return;
+        }
         status.setText("Проверяем файлы…");
         try {
             if (Intent.ACTION_SEND_MULTIPLE.equals(data.getAction()) && data.hasExtra(Intent.EXTRA_STREAM))
@@ -98,6 +114,14 @@ public final class Share extends Activity {
                     }
                 }
                 showFiles(summary);
+                if (uris.size() == 1 && TextSync.allowed(this, address, TextSync.IMAGE)) {
+                    String mime = getContentResolver().getType(uris.get(0));
+                    if (mime != null && mime.startsWith("image/")) runOnUiThread(() -> {
+                        picture.setText("Скопировать картинку на ПК");
+                        picture.setOnClickListener(v -> forward(null));
+                        picture.setVisibility(android.view.View.VISIBLE);
+                    });
+                }
             } catch (IOException | RuntimeException e) { result("Не удалось прочитать файлы · " + e.getMessage()); }
         }).start();
     }
@@ -119,7 +143,25 @@ public final class Share extends Activity {
         });
     }
 
+    private void forward(String text) {
+        picture.setVisibility(android.view.View.GONE);
+        action.setText("Закрыть");
+        action.setOnClickListener(v -> finish());
+        status.setText("Отправляем на компьютер…");
+        new Thread(() -> {
+            try {
+                byte[] raw = text == null ? TextSync.image(this, uris.get(0))
+                        : text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                TextSync.send(this, address, text == null ? TextSync.IMAGE : TextSync.HANDOFF, raw);
+                result(text == null ? "Картинка скопирована на ПК" : "Запрос получен. Продолжите на компьютере.");
+            } catch (IOException | RuntimeException e) {
+                result("Не передано. Проверьте Bluetooth и доверие на ПК. Для картинки разрешите обмен на обоих устройствах.");
+            }
+        }, "ShareToDesktop").start();
+    }
+
     private void startTransfer() {
+        picture.setVisibility(android.view.View.GONE);
         action.setText("Отменить");
         action.setOnClickListener(v -> finish());
         status.setText("Подтвердите приём на ПК. Оставьте это окно открытым.");

@@ -141,7 +141,7 @@ class FileLink:
         self.sock.sendall(b'C' if self.wifi else b'N')
         return read(self.sock, 1)
 
-    def negotiate(self):
+    def negotiate(self, *, shared_only=False):
         code = read(self.sock, 1)
         if code == b'W':
             address = str(ipaddress.IPv4Address(read(self.sock, 4)))
@@ -153,10 +153,10 @@ class FileLink:
             except (OSError, ValueError, subprocess.SubprocessError):
                 self.close()
             code = read(self.sock, 1)
-        if code == b'D':
+        if not shared_only and code == b'D':
             self.close()
             code = self.p2p()
-        if code == b'T':
+        if not shared_only and code == b'T':
             self.close()
             code = self.temporary()
         if code == b'B':
@@ -359,19 +359,36 @@ def publish(temp, folder, name):
         os.close(fd)
 
 
+PNG_LIMIT = 4 * 1024 * 1024
+
+
+def check_png(data):
+    if not 33 <= len(data) <= PNG_LIMIT or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
+        raise ValueError('Нужен PNG до 4 МиБ.')
+    if not all(0 < edge <= 2048 for edge in struct.unpack('!II', data[16:24])):
+        raise ValueError('Слишком большое изображение.')
+
+
 def send_clip(address, text):
     from wake import service_port, secure_socket
-    data = text.encode('utf-8')
-    if not 0 < len(data) <= 65535 or '\x00' in text:
-        raise ValueError('Передать можно только текст до 65535 байт.')
+    if isinstance(text, bytes):
+        data = text
+        check_png(data)
+        header = b'PLCI' + struct.pack('!I', len(data))
+    else:
+        data = text.encode('utf-8')
+        if not 0 < len(data) <= 65535 or '\x00' in text:
+            raise ValueError('Передать можно только текст до 65535 байт.')
+        header = b'PLCT' + struct.pack('!H', len(data))
     with secure_socket() as sock:
         sock.connect((address, service_port(address, ANDROID)))
-        sock.sendall(b'PLCT' + struct.pack('!H', len(data)) + data)
+        sock.settimeout(60)
+        sock.sendall(header + data)
         if read(sock, 1) != b'K':
-            raise RuntimeError('На телефоне отключён обмен текстом.')
+            raise RuntimeError('Разблокируйте телефон и разрешите этот тип обмена.')
 
 
-def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None, control=None, *, expected=None, wifi_only=False, store=None):
+def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None, control=None, *, expected=None, wifi_only=False, store=None, handoff=None):
     sock.settimeout(20)
     magic = read(sock, 4)
     if expected is not None and magic != b'PLF5':
@@ -379,10 +396,20 @@ def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipb
     import companion
     if magic in (companion.PAIR, companion.NOTICE, companion.REMOVE):
         return companion.packet(sock, magic, peer, control)
-    if magic == b'PLCT':
+    if magic == b'PLCI':
+        length, = struct.unpack('!I', read(sock, 4))
+        if not 33 <= length <= PNG_LIMIT:
+            raise ValueError('Недопустимый размер PNG.')
+        value = read(sock, length)
+        check_png(value)
+        ok = clipboard and clipboard(peer, value)
+        sock.sendall(b'K' if ok else b'N')
+        return None
+    if magic in (b'PLCT', b'SVH1'):
+        handler = clipboard if magic == b'PLCT' else handoff
         length, = struct.unpack('!H', read(sock, 2))
         value = read(sock, length).decode('utf-8')
-        ok = bool(value and '\x00' not in value and clipboard and clipboard(peer, value))
+        ok = bool(value and '\x00' not in value and handler and handler(peer, value))
         sock.sendall(b'K' if ok else b'N')
         return None
     entries = manifest(sock, magic)

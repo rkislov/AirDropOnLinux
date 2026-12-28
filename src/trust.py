@@ -34,7 +34,7 @@ def atomic(path, content, mode):
     os.replace(handle.name, path)
 
 
-def save(address, name=None, auto=False, clip=False, notify=False, ring=False):
+def save(address, name=None, auto=False, clip=False, notify=False, ring=False, images=False):
     if not MAC.fullmatch(address):
         raise ValueError('Неверный адрес Bluetooth')
     peers = devices()
@@ -44,7 +44,7 @@ def save(address, name=None, auto=False, clip=False, notify=False, ring=False):
     else:
         name = ' '.join(name.split()).replace('\\', '').replace('%', '')[:48] or address
         sync = peers.get(address, {}).get('sync', 'off')
-        peers[address] = dict(name=name, auto=auto, clip=clip, notify=notify, ring=ring, sync=sync)
+        peers[address] = dict(name=name, auto=auto, clip=clip, notify=notify, ring=ring, images=images, sync=sync)
     atomic(CONFIG, json.dumps(peers, ensure_ascii=False), 0o600)
     # Script entries also work on desktops without the Python menu loader.
     for manager in ('caja', 'nautilus'):
