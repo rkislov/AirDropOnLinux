@@ -2,7 +2,7 @@
 # Arguments: target CPU, extracted ALT package tree, native Qt5 plugin, optional format
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=0.7.6
+version=0.8.0
 case "$1" in
     x86_64) deb=amd64; multi=x86_64-linux-gnu; machine=62 ;;
     aarch64) deb=arm64; multi=aarch64-linux-gnu; machine=183 ;;
@@ -17,6 +17,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 root="$tmp/root"
 mkdir -p "$root"/{etc/xdg/autostart,usr/bin,usr/lib/alt-phone-link,usr/share/{applications,kio/servicemenus,nautilus-python/extensions,caja-python/extensions,doc/alt-phone-link,icons/hicolor/scalable/status}} dist
+mkdir -p "$root/usr/lib/alt-phone-link/segno" "$root/usr/share/icons/hicolor/512x512/apps"
+cp src/segno/*.py src/segno/LICENSE src/segno/ORIGIN "$root/usr/lib/alt-phone-link/segno/"
+cp data/icons/svyazka.png "$root/usr/share/icons/hicolor/512x512/apps/ru.altlinux.PhoneLink.png"
 cp src/*.py src/phone.pattern "$root/usr/lib/alt-phone-link/"
 chmod 755 "$root/usr/lib/alt-phone-link/phone_link.py"
 ln -s ../lib/alt-phone-link/phone_link.py "$root/usr/bin/alt-phone-link"
@@ -69,7 +72,7 @@ Name: alt-phone-link
 Version: $version
 Release: 1
 Summary: Phone tethering and nearby file sharing for GNOME and Plasma
-License: Apache-2.0 and MIT
+License: Apache-2.0 and MIT and BSD-3-Clause
 Source0: files.tar.gz
 AutoReqProv: no
 Requires: python3 >= 3.9, python3-gobject, gtk3, NetworkManager, NetworkManager-libnm
@@ -88,7 +91,7 @@ $(tail -n +2 "$tmp/reload")
 %defattr(-,root,root,-)
 $(cd "$root"; find etc usr \( -type f -o -type l \) -print | sed 's|^|/|')
 SPEC
-    rpmbuild --define "_topdir $tmp" --define '_rpmformat 4' --define '__os_install_post %{nil}' \
+    rpmbuild --define "_topdir $tmp" --define "_tmppath $tmp" --define '_rpmformat 4' --define '__os_install_post %{nil}' \
         --define '_binary_payload w6.xzdio' --target "$cpu-linux" -bb "$tmp/SPECS/phone.spec"
     cp "$tmp"/RPMS/"$cpu"/*.rpm dist/
     rm -rf "$root/usr/lib64"
@@ -96,7 +99,7 @@ fi
 if [[ $format != rpm ]]; then
     install_plugin "$root/usr/lib/$multi"
     mkdir -p "$root/DEBIAN"
-    cat NOTICE LICENSE "$root/usr/share/licenses/owly/LICENSE" > "$root/usr/share/doc/alt-phone-link/copyright"
+    cat NOTICE LICENSE src/segno/LICENSE "$root/usr/share/licenses/owly/LICENSE" > "$root/usr/share/doc/alt-phone-link/copyright"
     for script in postinst postrm; do install -m755 "$tmp/reload" "$root/DEBIAN/$script"; done
     cat > "$root/DEBIAN/control" <<CONTROL
 Package: alt-phone-link

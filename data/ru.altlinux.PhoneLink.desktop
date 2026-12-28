@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Связь с телефоном
-Name[en]=Phone Link
+Name=Связка
+Name[en]=Svyazka
 Comment=Режим модема и обмен файлами с iPhone и Android
 Exec=alt-phone-link
-Icon=phone
+Icon=ru.altlinux.PhoneLink
 Terminal=false
 StartupNotify=true
 StartupWMClass=ru.altlinux.PhoneLink

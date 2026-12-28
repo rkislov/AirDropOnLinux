@@ -64,7 +64,7 @@ public class Receiver extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!address.equals(peer)) close(current);
+        if (!address.equals(peer) || !address.equals(Boot.settings(this).getString("internet", null))) close(current);
         peer = address;
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("listening", "Приём по Bluetooth", NotificationManager.IMPORTANCE_LOW));
@@ -153,7 +153,8 @@ public class Receiver extends Service {
                     long now = SystemClock.elapsedRealtime();
                     if (address.equals(peer) && now - lastRequest >= 15000) {
                         lastRequest = now;
-                        if (address.equals(Boot.selected(this)) && Boot.permitted(this))
+                        if (address.equals(Boot.selected(this)) && Boot.permitted(this)
+                                && address.equals(Boot.settings(this).getString("internet", null)))
                             reply = activate(this);
                     }
                     socket.getOutputStream().write(reply);
@@ -176,6 +177,7 @@ public class Receiver extends Service {
         close(server);
         if (worker != null) worker.interrupt();
         status = "Приём выключен";
+        FindPhone.stop(this);
         super.onDestroy();
     }
 

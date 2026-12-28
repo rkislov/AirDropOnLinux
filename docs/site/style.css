@@ -105,3 +105,6 @@ footer .brand{margin-right:auto;font-size:23px}
 @media(max-width:630px){.grid{grid-template-columns:1fr;margin-top:24px}.distro img{width:42px}.distro h3{font-size:21px}.links{margin-top:16px}}
 @media(max-width:385px){.actions .button{font-size:13px;padding:12px 10px}.actions svg{width:16px}.actions{flex-wrap:wrap}.android h3{font-size:17px}footer .wrap{display:flex;flex-direction:column;align-items:start}}
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+
+.desktop-shot{display:block;width:min(100%,760px);margin:32px auto;cursor:zoom-in}
+.desktop-shot img{display:block;width:100%;height:auto;border-radius:16px;box-shadow:0 6px 26px #163a4926}

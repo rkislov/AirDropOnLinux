@@ -1,8 +1,8 @@
 Name: alt-phone-link
-Version: 0.7.6
+Version: 0.8.0
 Release: alt0.1
 Summary: Phone tethering and nearby file sharing
-License: Apache-2.0 and MIT
+License: Apache-2.0 and MIT and BSD-3-Clause
 Group: Networking/Other
 Source0: %name-%version.tar.gz
 BuildRequires: make rpm-build-python3 gcc-c++ pkg-config qt6-base-devel qt6-declarative-devel
@@ -54,6 +54,7 @@ fi
 %_bindir/alt-phone-link
 %_prefix/lib/alt-phone-link/
 %_desktopdir/ru.altlinux.PhoneLink.desktop
+%_datadir/icons/hicolor/512x512/apps/ru.altlinux.PhoneLink.png
 %_datadir/icons/hicolor/scalable/status/phone-hotspot-symbolic.svg
 /etc/xdg/autostart/phone-link.desktop
 %_datadir/gnome-shell/extensions/phone-link@altlinux.ru/
@@ -71,6 +72,9 @@ fi
 %_datadir/licenses/owly/
 
 %changelog
+* Mon Dec 28 2026 Roman Kislov <roman@kislovs.ru> 0.8.0-alt0.1
+- Add QR invitations, optional Android notifications and phone ringing.
+
 * Fri Dec 18 2026 Phone Link contributors <phone-link@localhost> 0.7.6-alt0.1
 - Extend GNOME compatibility and ship desktop integrations across distributions.
 

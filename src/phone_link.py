@@ -267,14 +267,33 @@ class PhoneLink(Gtk.Application, Exchange):
         self.window.present()
 
     def build_window(self):
-        self.window = Gtk.ApplicationWindow(application=self, title="Связь с телефоном")
-        self.window.set_default_size(620, 420)
+        self.window = Gtk.ApplicationWindow(application=self, title="Связка")
+        self.window.set_default_size(900, 590)
+        self.window.set_name('svyazka')
+        css = Gtk.CssProvider()
+        css.load_from_data(b"""
+            #svyazka notebook { border: none; }
+            #svyazka notebook > header { background: #102f49; padding: 18px 9px; }
+            #svyazka tab { padding: 15px 19px; margin: 3px; border-radius: 12px; box-shadow: none; }
+            #svyazka tab label { color: #daf1fa; font-weight: bold; }
+            #svyazka tab:checked { background: #196658; }
+            #svyazka tab:checked label { color: white; }
+            #svyazka button { padding: 9px 13px; border-radius: 10px; }
+            #svyazka .hero { background: #123f5f; color: white; padding: 18px; border-radius: 15px; }
+            #svyazka .hero label { color: white; }
+            #svyazka .hero button label { color: #0a3745; }
+            #svyazka .hero button { background: #72ecd2; color: #0a3745; border: 0; text-shadow: none; }
+            #svyazka .hero button:hover { background: #adffeb; }
+        """)
+        Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.window.connect('destroy', lambda win: Gtk.StyleContext.remove_provider_for_screen(win.get_screen(), css))
         self.window.connect("destroy", self.close_window)
         self.window.connect("delete-event", self.hide_receiver)
-        header = Gtk.HeaderBar(title="Связь с телефоном", show_close_button=True)
+        header = Gtk.HeaderBar(title="Связка", show_close_button=True)
         self.window.set_titlebar(header)
 
-        self.tabs = tabs = Gtk.Notebook()
+        self.tabs = tabs = Gtk.Notebook(tab_pos=Gtk.PositionType.LEFT)
+        header.set_subtitle("Android и Linux   ·   0.8.0")
         self.window.add(tabs)
         internet = self.page(tabs, "Режим модема")
         internet.pack_start(label("Ищите значок колец в меню Wi-Fi. Телефоны определяются по имени сети. Для сохранённых сетей можно изменить отметку вручную."), False, False, 0)
@@ -331,15 +350,32 @@ class PhoneLink(Gtk.Application, Exchange):
         self.update_airdrop_controls()
 
         android = self.page(tabs, "Android")
-        android.pack_start(label("Выполните сопряжение по Bluetooth и выберите этот ПК в Phone Link 0.7.5 на Android. Для отправки с телефона нажмите «Поделиться» → Phone Link. Оставьте Wi-Fi включённым. На совместимом адаптере Wi-Fi Direct работает одновременно с подключением к роутеру. Для докачки повторно отправьте тот же файл и подтвердите приём."), False, False, 0)
-        android.pack_start(button("Отправить файлы на Android…", lambda _: self.choose_android(self.choose_files())), False, False, 0)
-        android.pack_start(button("Отправить папку…", lambda _: self.folder_send()), False, False, 0)
-        android.pack_start(button("Доверенные телефоны и буфер обмена…", self.permissions), False, False, 0)
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        hero.get_style_context().add_class('hero')
+        title = label()
+        title.set_markup('<span size="xx-large" weight="bold">Телефон и Linux</span>')
+        hero.add(title)
+        hero.add(label('Откройте «Связку» на телефоне и отсканируйте код. Можно также выбрать сопряжённый ПК вручную.'))
+        hero.add(button('Показать QR-код', self.pairing))
+        android.pack_start(hero, False, False, 0)
+        row = Gtk.Box(spacing=12, homogeneous=True)
+        row.add(button("Отправить файлы…", lambda _: self.choose_android(self.choose_files())))
+        row.add(button("Отправить папку…", lambda _: self.folder_send()))
+        android.pack_start(row, False, False, 0)
+        android.pack_start(button("Доверенные телефоны, уведомления и буфер обмена…", self.permissions), False, False, 0)
+        search = Gtk.Box(spacing=10)
+        self.ring_devices = Gtk.ComboBoxText()
+        search.pack_start(self.ring_devices, True, True, 0)
+        search.add(button('Найти телефон', lambda _: self.locate(True)))
+        search.add(button('Остановить звук', lambda _: self.locate(False)))
+        android.pack_start(search, False, False, 0)
+        self.reload_ring()
+        android.pack_start(label('Включите поиск и уведомления на обоих устройствах. Для передачи файлов с ускорением оставьте Wi-Fi включённым.'), False, False, 0)
         self.file_status = label()
         android.pack_start(self.file_status, False, False, 0)
 
         bt = self.page(tabs, "Bluetooth")
-        bt.pack_start(label("Установите Phone Link 0.7.5 на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
+        bt.pack_start(label("Откройте «Связку» на Android и разрешите мобильный интернет. Режим «Интернет для всей системы» подключает приложения через NetworkManager без настройки прокси. После обрыва подключение восстановится автоматически. Повторный выбор телефона отменяет восстановление или отключает канал."), False, False, 0)
         self.phone = Gtk.ComboBoxText()
         self.phone.connect("changed", self.select_phone)
         self.network_row(bt, "Телефон", self.phone, button("Обновить", self.load_phones))
@@ -371,6 +407,7 @@ class PhoneLink(Gtk.Application, Exchange):
         self.network_row(checks, "Доступные сохранённые сети модемов", self.probe_wifi, self.join_button)
         self.update_network_controls()
         self.window.show_all()
+        tabs.set_current_page(2)
         self.set_pending([])
 
     def select_phone(self, _):
@@ -686,7 +723,7 @@ class PhoneLink(Gtk.Application, Exchange):
         def receive():
             with link:
                 address = inbox.peer(device, link)
-                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(job), address, self.accept_clip)
+                return direct.receive(link, folder, lambda files: confirm(address, files), self.transfer_progress(job), address, self.accept_clip, self.accept_control)
 
         def finished(paths, error):
             inbox.active = None

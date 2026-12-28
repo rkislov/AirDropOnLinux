@@ -1,6 +1,6 @@
 const viewer = document.querySelector('dialog');
 if (viewer.showModal) {
-    for (const link of document.querySelectorAll('.gallery a')) {
+    for (const link of document.querySelectorAll('.gallery a, .desktop-shot')) {
         link.addEventListener('click', event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();

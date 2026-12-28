@@ -7,7 +7,10 @@ icondir = $(prefix)/share/icons/hicolor/scalable/status
 install:
 	install -d "$(DESTDIR)$(libdir)" "$(DESTDIR)$(prefix)/bin" "$(DESTDIR)$(appdir)"
 	install -m 755 src/phone_link.py "$(DESTDIR)$(libdir)/phone_link.py"
-	install -m 644 src/airdrop.py src/network.py src/tether.py src/sdp.py src/wake.py src/relay.py src/routing.py src/continuity.py src/integration.py src/discovery.py src/sharing.py src/direct.py src/trust.py src/exchange.py src/p2p.py src/phone.pattern "$(DESTDIR)$(libdir)"
+	install -m 644 src/airdrop.py src/network.py src/tether.py src/sdp.py src/wake.py src/relay.py src/routing.py src/continuity.py src/integration.py src/discovery.py src/sharing.py src/companion.py src/direct.py src/trust.py src/exchange.py src/p2p.py src/phone.pattern "$(DESTDIR)$(libdir)"
+	install -d "$(DESTDIR)$(libdir)/segno"
+	install -m 644 src/segno/*.py src/segno/LICENSE src/segno/ORIGIN "$(DESTDIR)$(libdir)/segno/"
+	install -Dm 644 data/icons/svyazka.png "$(DESTDIR)$(prefix)/share/icons/hicolor/512x512/apps/ru.altlinux.PhoneLink.png"
 	ln -sfn "../lib/alt-phone-link/phone_link.py" "$(DESTDIR)$(prefix)/bin/alt-phone-link"
 	install -m 644 data/ru.altlinux.PhoneLink.desktop "$(DESTDIR)$(appdir)"
 	install -Dm 644 data/icons/phone-hotspot-symbolic.svg "$(DESTDIR)$(icondir)/phone-hotspot-symbolic.svg"

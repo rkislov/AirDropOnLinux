@@ -5,6 +5,7 @@ from threading import Event
 import time
 from gi.repository import Gio, GLib, Gtk, Gdk
 import direct
+import companion
 import tether
 import trust
 
@@ -68,6 +69,7 @@ class Job:
 
 class Exchange:
     def setup_exchange(self):
+        self.invitation = None
         self.jobs = {}
         self.clip_peer = self.clip_hash = self.clip_handler = None
         self.received = None
@@ -118,6 +120,28 @@ class Exchange:
         if selected:
             self.choose_android([selected])
 
+    def reload_ring(self):
+        target = self.ring_devices
+        previous = target.get_active_id()
+        target.remove_all()
+        for address, item in trust.devices().items():
+            if item.get('ring') is True:
+                target.append(address, item['name'])
+        if previous is None or not target.set_active_id(previous):
+            target.set_active(0)
+        if not target.get_active_id():
+            target.append_text("Поиск выключен")
+            target.set_active(0)
+
+    def locate(self, start):
+        peer = self.ring_devices.get_active_id()
+        if not peer:
+            self.permissions()
+            return
+        self.show_file_status('Соединение с телефоном…')
+        self.background(lambda: companion.ring(peer, start),
+                        lambda result, error: self.show_file_status(error or result))
+
     def permissions(self, *_):
         label, button = self.label, self.button
         dialog = Gtk.Dialog(title='Доверенные телефоны', transient_for=self.window, modal=True,
@@ -130,7 +154,9 @@ class Exchange:
         box.add(select)
         auto = Gtk.CheckButton(label='Принимать файлы без подтверждения')
         clip = Gtk.CheckButton(label='Разрешить приём и отправку текста буфера')
-        for widget in (auto, clip):
+        notify = Gtk.CheckButton(label='Показывать уведомления телефона на ПК')
+        ring = Gtk.CheckButton(label='Разрешить поиск телефона со звуком')
+        for widget in (auto, clip, notify, ring):
             box.add(widget)
         box.add(label('Сохранение добавит телефон в меню Nautilus, Caja и Dolphin. Автоприём и буфер включайте только для личных устройств.'))
         status = label('Поиск телефонов…')
@@ -139,6 +165,8 @@ class Exchange:
             item = trust.devices().get(select.get_active_id(), {})
             auto.set_active(bool(item.get('auto')))
             clip.set_active(bool(item.get('clip')))
+            notify.set_active(bool(item.get('notify')))
+            ring.set_active(bool(item.get('ring')))
             status.set_text('Доверенный телефон' if item else 'Доверие не установлено')
         select.connect('changed', changed)
         def loaded(items, error):
@@ -157,9 +185,11 @@ class Exchange:
             if peer not in names:
                 return
             try:
-                trust.save(peer, None if remove else names[peer], auto.get_active(), clip.get_active())
+                trust.save(peer, None if remove else names[peer], auto.get_active(), clip.get_active(),
+                           notify.get_active(), ring.get_active())
                 if peer == self.clip_peer and (remove or not clip.get_active()):
                     self.stop_clip()
+                self.reload_ring()
                 changed()
                 status.set_text('Доверие отозвано' if remove else 'Настройки сохранены')
             except (OSError, ValueError) as error:
@@ -189,6 +219,7 @@ class Exchange:
         row.add(button('Синхронизировать', lambda _: sync(False)))
         row.add(button('Стоп', lambda _: (self.stop_clip(), status.set_text('Синхронизация остановлена'))))
         box.add(row)
+        box.add(label('Для поиска и уведомлений также включите соответствующие разрешения в «Связке» на телефоне.'))
         box.add(status)
         dialog.add_button('Закрыть', Gtk.ResponseType.CLOSE)
         dialog.connect('response', lambda *_: dialog.destroy())
@@ -239,3 +270,116 @@ class Exchange:
         done.wait(8)
         done.set()
         return bool(result)
+
+    def pairing(self, *_):
+        from gi.repository import GdkPixbuf
+        dialog = Gtk.Dialog(title='Подключить телефон', transient_for=self.window, modal=True,
+                            destroy_with_parent=True)
+        dialog.set_default_size(420, 400)
+        dialog.add_button('Закрыть', Gtk.ResponseType.CLOSE)
+        box = dialog.get_content_area()
+        box.set_border_width(20)
+        box.set_spacing(12)
+        code = Gtk.Image()
+        message = self.label('Проверяем Bluetooth…')
+        box.add(code)
+        box.add(message)
+
+        def close(*_):
+            if self.invitation and self.invitation.dialog == dialog:
+                self.invitation.token = None
+                self.invitation = None
+
+        def tick():
+            item = self.invitation
+            if not item or item.dialog != dialog:
+                return False
+            left = int(item.deadline - time.monotonic())
+            if left <= 0:
+                close()
+                code.clear()
+                message.set_text('Код истёк. Закройте окно и запросите новый.')
+                return False
+            message.set_text(f'В «Связке» нажмите «Сканировать QR-код». Сверьте адрес ПК и подтвердите сопряжение.\n\n{item.adapter}   ·   Осталось {left} с')
+            return True
+
+        def adapter():
+            tree = tether.objects(Gio.bus_get_sync(Gio.BusType.SYSTEM, None))
+            for device in tree.values():
+                info = device.get(tether.ADAPTER, {})
+                if info.get('Powered') and info.get('Address'):
+                    return info['Address'].upper()
+            raise RuntimeError('Включите Bluetooth и откройте настройки сопряжения ПК.')
+
+        def ready(address, error):
+            if not dialog.get_visible():
+                return
+            if error or not getattr(self, 'inbox', None) or not self.inbox.owner:
+                message.set_text(error or 'Служба Bluetooth недоступна. Проверьте BlueZ.')
+                return
+            item = companion.Invitation(address)
+            item.dialog = dialog
+            self.invitation = item
+            loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+            loader.write(item.png())
+            loader.close()
+            code.set_from_pixbuf(loader.get_pixbuf())
+            tick()
+            GLib.timeout_add_seconds(1, tick)
+
+        dialog.connect('destroy', close)
+        dialog.connect('response', lambda *_: dialog.destroy())
+        dialog.show_all()
+        self.background(adapter, ready)
+
+    def accept_control(self, peer, magic, fields):
+        done = Event()
+        accepted = []
+        expires = time.monotonic() + 40
+
+        def decide():
+            if done.is_set():
+                return
+            try:
+                if magic == companion.PAIR:
+                    invite = self.invitation
+                    if not invite or not invite.valid(fields[0]):
+                        return
+                    query = Gtk.MessageDialog(transient_for=invite.dialog, modal=True,
+                        destroy_with_parent=True, text='Доверять этому телефону?')
+                    query.format_secondary_text(peer + '\nСверьте адрес. Быстрая отправка станет доступна из файлового менеджера. Дополнительные разрешения задаются отдельно.')
+                    query.add_buttons('Отмена', Gtk.ResponseType.CANCEL, 'Подключить', Gtk.ResponseType.OK)
+                    def expire_query():
+                        if query.get_visible():
+                            query.response(Gtk.ResponseType.CANCEL)
+                        return False
+                    GLib.timeout_add_seconds(39, expire_query)
+                    answer = query.run()
+                    query.destroy()
+                    if self.invitation is not invite or not invite.valid(fields[0]):
+                        return
+                    invite.token = None
+                    invite.dialog.destroy()
+                    if answer != Gtk.ResponseType.OK or done.is_set() or time.monotonic() >= expires:
+                        return
+                    if peer not in trust.devices():
+                        trust.save(peer, 'Android ' + peer[-5:])
+                    self.show_file_status('Подключён телефон · ' + peer)
+                else:
+                    if not trust.allowed(peer, 'notify'):
+                        return
+                    key = companion.notice_key(peer, fields[0])
+                    if magic == companion.REMOVE:
+                        self.withdraw_notification(key)
+                    else:
+                        self.notify_user(key, 'Android · ' + fields[1][:80], fields[2][:280] or 'Новое уведомление')
+                accepted.append(True)
+            except (OSError, ValueError, GLib.Error) as error:
+                self.notify_user('control-error', 'Связка', str(error))
+            finally:
+                done.set()
+
+        GLib.idle_add(decide)
+        done.wait(40)
+        done.set()
+        return bool(accepted)

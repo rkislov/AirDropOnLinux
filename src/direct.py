@@ -369,9 +369,12 @@ def send_clip(address, text):
             raise RuntimeError('На телефоне отключён обмен текстом.')
 
 
-def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None):
+def receive(sock, folder, confirm, progress=lambda *_: None, peer='local', clipboard=None, control=None):
     sock.settimeout(20)
     magic = read(sock, 4)
+    import companion
+    if magic in (companion.PAIR, companion.NOTICE, companion.REMOVE):
+        return companion.packet(sock, magic, peer, control)
     if magic == b'PLCT':
         length, = struct.unpack('!H', read(sock, 2))
         value = read(sock, length).decode('utf-8')
